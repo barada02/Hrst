@@ -1,0 +1,9 @@
+[package]
+name = "hrst-render"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+hrst-doc.workspace = true
+hrst-geom.workspace = true
+resvg = "0.51"
