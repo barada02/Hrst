@@ -6,6 +6,7 @@
 //!   code with the search, so it can catch the search being wrong.
 
 pub mod check;
+mod openings;
 mod search;
 
 pub use check::{Check, Report, check};
