@@ -1,3 +1,4 @@
+use hrst_agent::{Client, Event, Outcome, Settings, design};
 use hrst_doc::Program;
 use hrst_solve::{Config, Layout, solve};
 use std::path::{Path, PathBuf};
@@ -6,12 +7,18 @@ use std::process::ExitCode;
 const HELP: &str = "\
 Hrst, step 0: from a written brief to a floor plan and a 3D model.
 
+  hrst design \"<brief>\"     Ask the AI for a room program, then lay it out
   hrst solve <program.json>  Lay out a room program (no AI needed)
 
 Options:
   --out <dir>      Where to write files (default: out)
   --options <n>    Different layouts to produce (default: 3)
-  --seed <n>       Change this to get other layouts (default: 1)";
+  --seed <n>       Change this to get other layouts (default: 1)
+
+The AI is any OpenAI-compatible server, set with environment variables:
+  HRST_BASE_URL    for example https://api.openai.com/v1 or http://localhost:11434/v1
+  HRST_MODEL       the model's name
+  HRST_API_KEY     leave unset if the server needs none";
 
 struct Args {
     words: Vec<String>,
@@ -38,6 +45,15 @@ fn parse_args() -> Result<Args, String> {
     Ok(a)
 }
 
+fn client() -> Result<Client, String> {
+    let get = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+    Ok(Client::new(Settings {
+        base_url: get("HRST_BASE_URL").ok_or("set HRST_BASE_URL first (see hrst --help)")?,
+        model: get("HRST_MODEL").ok_or("set HRST_MODEL first (see hrst --help)")?,
+        api_key: get("HRST_API_KEY"),
+    }))
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(true) => ExitCode::SUCCESS,
@@ -53,6 +69,7 @@ fn run() -> Result<bool, String> {
     let args = parse_args()?;
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
     match words[..] {
+        ["design", brief] => run_design(&args, brief),
         ["solve", file] => {
             let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
             let program: Program = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
@@ -64,6 +81,26 @@ fn run() -> Result<bool, String> {
             Ok(true)
         }
         _ => Err("I did not understand that; see hrst --help (put the brief in quotes)".into()),
+    }
+}
+
+fn run_design(args: &Args, brief: &str) -> Result<bool, String> {
+    let outcome = design(&client()?, brief, &args.config, |event| match event {
+        Event::Asking { attempt } => println!("Asking the model (attempt {attempt})..."),
+        Event::Solving { program } => println!("Laying out {} rooms...", program.rooms.len()),
+        Event::Rejected { problems } => problems.iter().for_each(|p| println!("  problem: {p}")),
+    })?;
+    match outcome {
+        Outcome::Designed { program, layouts, .. } => finish(&args.out, &program, &layouts),
+        Outcome::Conflict { reason } => {
+            println!("The brief cannot be met: {reason}");
+            Ok(false)
+        }
+        Outcome::GaveUp { closest: Some((program, layout)), .. } => {
+            println!("No layout passes every check. Writing the closest one.");
+            finish(&args.out, &program, &[layout])
+        }
+        Outcome::GaveUp { problems, closest: None } => Err(format!("no usable answer: {}", problems.join("; "))),
     }
 }
 
