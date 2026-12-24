@@ -1,0 +1,8 @@
+[package]
+name = "hrst-geom"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+hrst-doc.workspace = true
+serde_json.workspace = true

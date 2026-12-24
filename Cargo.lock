@@ -11,6 +11,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hrst-geom"
+version = "0.1.0"
+dependencies = [
+ "hrst-doc",
+ "serde_json",
+]
+
+[[package]]
 name = "hrst-solve"
 version = "0.1.0"
 dependencies = [
