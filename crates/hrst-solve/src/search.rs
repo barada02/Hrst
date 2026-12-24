@@ -324,6 +324,13 @@ impl Problem {
             }
         }
 
+        // Good practice rather than a requirement: food should not travel far.
+        for k in (0..n).filter(|&i| self.kinds[i] == RoomKind::Kitchen) {
+            for d in (0..n).filter(|&i| self.kinds[i] == RoomKind::Dining) {
+                cost += 0.6 * missing(k, d, DOOR_WALL);
+            }
+        }
+
         // Can people walk from the front door to every room?
         match entry {
             None => {

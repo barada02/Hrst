@@ -149,6 +149,12 @@ pub(crate) fn build(program: &Program, p: &Problem, rects: &[Rect]) -> Building 
         if let Some(owner) = p.owner[i] {
             b.door(i, owner);
         }
+        // Kitchen and dining get a door whenever they are side by side.
+        for j in 0..p.n {
+            if (p.kinds[i], p.kinds[j]) == (RoomKind::Kitchen, RoomKind::Dining) {
+                b.door(i, j);
+            }
+        }
     }
 
     // 2. The front door, and whatever doors are still needed to reach rooms.
