@@ -142,7 +142,7 @@ pub(crate) fn build(program: &Program, p: &Problem, rects: &[Rect]) -> Building 
                     }
                 }
             }
-            LinkKind::Near => {}
+            LinkKind::Near | LinkKind::Apart => {}
         }
     }
     for i in 0..p.n {
@@ -168,7 +168,7 @@ pub(crate) fn build(program: &Program, p: &Problem, rects: &[Rect]) -> Building 
         connect(&mut b, p, rects, e);
     }
     for i in (0..p.n).filter(|&i| p.kinds[i] == RoomKind::Garage) {
-        for wall in b.outside_walls(i, program.rooms[i].side.or(Some(p.street))) {
+        for wall in p.sides[i].iter().flat_map(|&s| b.outside_walls(i, Some(s))).collect::<Vec<_>>() {
             let width = b.widest_gap(wall).min(if program.rooms[i].area_m2 > 28.0 { 4800 } else { 2600 });
             if width >= 2300 && b.add(wall, OpeningKind::GarageDoor, width, (0, 2200), Position::Middle) {
                 break;
@@ -191,7 +191,7 @@ pub(crate) fn build(program: &Program, p: &Problem, rects: &[Rect]) -> Building 
         }
         let area = b.topo.room_face[i].map_or(0.0, |f| b.storey.net_area(&b.topo.faces[f]));
         let mut need = (area * 0.12 / size.1 as f64 * 1e6) as i32;
-        let mut preferred = program.rooms[i].side;
+        let mut preferred = p.sides[i].first().copied();
         while need > 0 {
             let mut walls = b.outside_walls(i, preferred);
             if preferred.take().is_some() && walls.is_empty() {

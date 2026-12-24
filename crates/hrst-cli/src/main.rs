@@ -12,8 +12,8 @@ Hrst, step 0: from a written brief to a floor plan and a 3D model.
 
   hrst design \"<brief>\"     Ask the AI for a room program, then lay it out
   hrst solve <program.json>  Lay out a room program (no AI needed)
-  hrst bench                 Lay out the 20 benchmark programs (no AI needed)
-  hrst bench --live          Run the 20 benchmark briefs through the AI
+  hrst bench                 Lay out the benchmark programs (no AI needed)
+  hrst bench --live          Run the benchmark briefs through the AI
 
 Options:
   --out <dir>      Where to write files (default: out)
@@ -123,6 +123,10 @@ fn finish(out: &Path, program: &Program, layouts: &[Layout]) -> Result<bool, Str
     if !program.assumptions.is_empty() {
         println!("Assumed:");
         program.assumptions.iter().for_each(|a| println!("  - {a}"));
+    }
+    if !program.unsupported.is_empty() {
+        println!("NOT DONE, because Hrst cannot do it yet:");
+        program.unsupported.iter().for_each(|a| println!("  ! {a}"));
     }
     write(&out.join("program.json"), serde_json::to_string_pretty(program).unwrap().as_bytes())?;
     for (i, layout) in layouts.iter().enumerate() {

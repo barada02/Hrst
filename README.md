@@ -13,12 +13,13 @@ Status: step 0, a command-line program. There is no window yet.
 
 ```
 cargo build --release
-target/release/hrst bench                  # 20 test houses, no AI needed
+target/release/hrst bench                  # test houses, no AI needed  
 target/release/hrst solve my-program.json  # lay out a room program, no AI needed
 target/release/hrst design "A 2-bedroom house on a 10 x 12 m plot, kitchen facing east"
 ```
 
-`design` and `bench --live` need an OpenAI-compatible server:
+`design` and `bench --live` need an OpenAI-compatible server. Set these as environment
+variables, or copy `.env.example` to `.env` and fill it in:
 
 | Variable | Example |
 |---|---|

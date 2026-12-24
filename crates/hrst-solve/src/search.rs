@@ -157,7 +157,8 @@ pub(crate) struct Problem {
     pub kinds: Vec<RoomKind>,
     rules: Vec<KindRules>,
     target: Vec<f32>,
-    side: Vec<Option<Side>>,
+    /// Sides of the house each room must touch.
+    pub sides: Vec<Vec<Side>>,
     pub owner: Vec<Option<usize>>,
     pub links: Vec<(usize, usize, LinkKind)>,
     pub street: Side,
@@ -208,10 +209,14 @@ impl Problem {
             kinds: p.rooms.iter().map(|r| r.kind).collect(),
             rules: p.rooms.iter().map(|r| r.kind.rules()).collect(),
             target: p.rooms.iter().map(|r| r.area_m2).collect(),
-            side: p
+            sides: p
                 .rooms
                 .iter()
-                .map(|r| r.side.or((r.kind == RoomKind::Garage).then_some(p.street)))
+                .map(|r| match r.side {
+                    Some(place) => place.sides().to_vec(),
+                    None if r.kind == RoomKind::Garage => vec![p.street],
+                    None => vec![],
+                })
                 .collect(),
             owner: p.rooms.iter().map(|r| r.private_to.as_ref().map(find)).collect(),
             links: p.links.iter().map(|l| (find(&l.a), find(&l.b), l.kind)).collect(),
@@ -292,7 +297,7 @@ impl Problem {
                 cost += (aspect - 1.4).max(0.0) * 0.3;
             }
 
-            if let Some(side) = self.side[i] {
+            for &side in &self.sides[i] {
                 let need = if kind == RoomKind::Garage { 2900 } else { 1200 };
                 let (len, gap) = self.outside(r, &all, side);
                 if len < need {
@@ -316,6 +321,11 @@ impl Problem {
             if len >= need { 0.0 } else { 1.0 + m(need - len) * 0.6 + m(gap) }
         };
         for &(a, b, kind) in &self.links {
+            if kind == LinkKind::Apart {
+                let len = shared(&rects[a], &rects[b]).0;
+                cost += if len > 0 { 2.5 + m(len) } else { 0.0 };
+                continue;
+            }
             cost += 2.5 * missing(a, b, if kind == LinkKind::Open { PASSAGE_WALL } else { DOOR_WALL });
         }
         for i in 0..n {
@@ -576,6 +586,7 @@ mod tests {
             rooms,
             links: vec![],
             assumptions: vec![],
+            unsupported: vec![],
         };
         let p = Problem::new(&program);
         let mut rng = Rng(7);

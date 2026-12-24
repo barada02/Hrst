@@ -86,10 +86,10 @@ fn checker_notices_sabotage() {
     assert!(fails(&p, &b, "no overlaps"));
 
     let mut wrong = p.clone();
-    wrong.rooms[2].side = Some(Side::West);
-    wrong.rooms[1].side = Some(Side::West);
-    wrong.rooms[3].side = Some(Side::West);
-    wrong.rooms[5].side = Some(Side::West);
+    wrong.rooms[2].side = Some(Place::West);
+    wrong.rooms[1].side = Some(Place::West);
+    wrong.rooms[3].side = Some(Place::West);
+    wrong.rooms[5].side = Some(Place::West);
     assert!(fails(&wrong, &good, "orientation"));
 }
 
@@ -100,4 +100,25 @@ fn impossible_programs_are_refused_with_a_reason() {
     p.plot.depth_m = 9.0;
     let errors = solve(&p, &Config::default()).unwrap_err();
     assert!(errors[0].contains("impossible"), "{errors:?}");
+}
+
+#[test]
+fn corners_and_keeping_apart() {
+    let mut p = program();
+    p.rooms[2].side = Some(Place::SouthEast);
+    p.links.push(LinkSpec { a: "Bathroom".into(), b: "Kitchen".into(), kind: LinkKind::Apart });
+    let layouts = solve(&p, &Config::default()).unwrap();
+    assert!(layouts.iter().all(|l| l.report.passed()));
+    let good = &layouts[0].building;
+
+    // The same house must fail once the wishes are turned around.
+    let mut wrong = p.clone();
+    wrong.rooms[2].side = Some(Place::NorthWest);
+    assert!(fails(&wrong, good, "orientation"));
+    let mut wrong = p.clone();
+    wrong.links = vec![LinkSpec { a: "Living".into(), b: "Kitchen".into(), kind: LinkKind::Apart }];
+    assert!(fails(&wrong, good, "connection"));
+
+    p.links.push(LinkSpec { a: "Kitchen".into(), b: "Bathroom".into(), kind: LinkKind::Door });
+    assert!(solve(&p, &Config::default()).unwrap_err()[0].contains("together and apart"));
 }

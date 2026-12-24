@@ -1,4 +1,4 @@
-//! The 20-brief benchmark.
+//! The benchmark.
 //!
 //! Every brief has `expect`: what the client asked for, checked on the
 //! finished building. It is separate from the room program on purpose, so an
@@ -41,12 +41,16 @@ struct Expect {
     door: Vec<Pair>,
     open: Vec<Pair>,
     near: Vec<Pair>,
+    /// No two rooms of these kinds touch.
+    apart: Vec<Pair>,
+    /// The brief asks for something Hrst cannot do, and the client must be told.
+    unsupported: bool,
     /// Rooms that open only into a bedroom.
     ensuites: usize,
 }
 
 impl Expect {
-    fn unmet(&self, b: &Building) -> Vec<String> {
+    fn unmet(&self, program: &Program, b: &Building) -> Vec<String> {
         let s = &b.storeys[0];
         let f = Facts::new(s);
         let of = |k: RoomKind| (0..s.rooms.len()).filter(move |&i| s.rooms[i].kind == k);
@@ -56,6 +60,13 @@ impl Expect {
                 bad.push(what);
             }
         };
+        need(
+            self.unsupported != program.unsupported.is_empty(),
+            match self.unsupported {
+                true => "client not told what was left out".into(),
+                false => format!("wrongly said it cannot do: {}", program.unsupported.join(", ")),
+            },
+        );
         if let Some((w, d)) = self.plot {
             let got = ((b.plot.x1 - b.plot.x0) as f32 / 1e3, (b.plot.y1 - b.plot.y0) as f32 / 1e3);
             need((got.0 - w).abs() < 0.05 && (got.1 - d).abs() < 0.05, format!("plot is {w} x {d} m"));
@@ -89,6 +100,9 @@ impl Expect {
         for &p in &self.near {
             need(some(p, &|i, j| f.shared_wall(i, j) >= 1000.0), format!("{} next to {}", p.0, p.1));
         }
+        for &(x, y) in &self.apart {
+            need(!some((x, y), &|i, j| f.shared_wall(i, j) > 0.0), format!("{x} apart from {y}"));
+        }
         let private = (0..s.rooms.len())
             .filter(|&i| {
                 let into: Vec<_> = (0..s.rooms.len()).filter(|&j| f.ways(i, j).next().is_some()).collect();
@@ -114,10 +128,10 @@ pub fn run(config: &Config, out: &Path, only: Option<&str>, client: Option<Clien
         let start = Instant::now();
         let mut note = String::new();
         let mut broken = false;
-        // Ok(layouts) or Err(why it was refused).
+        // Ok((program, layouts)) or Err(why it was refused).
         let result = match &client {
             None => match solve(&case.program, config) {
-                Ok(l) if l[0].report.passed() => Ok(l),
+                Ok(l) if l[0].report.passed() => Ok((case.program.clone(), l)),
                 Ok(l) => Err(l[0].report.failures().map(|c| format!("{}: {}", c.rule, c.detail)).collect::<Vec<_>>().join("; ")),
                 Err(e) => Err(e.join("; ")),
             },
@@ -130,9 +144,9 @@ pub fn run(config: &Config, out: &Path, only: Option<&str>, client: Option<Clien
                     Event::Rejected { problems } => log += &format!("\nrejected:\n{}\n", problems.join("\n")),
                 });
                 let result = match outcome {
-                    Ok(Outcome::Designed { layouts, attempts, .. }) => {
+                    Ok(Outcome::Designed { program, layouts, attempts }) => {
                         note = format!("after {attempts} attempt(s)");
-                        Ok(layouts)
+                        Ok((program, layouts))
                     }
                     Ok(Outcome::Conflict { reason }) => Err(format!("conflict: {reason}")),
                     Ok(Outcome::GaveUp { problems, .. }) => Err(format!("gave up: {}", problems.join("; "))),
@@ -152,10 +166,10 @@ pub fn run(config: &Config, out: &Path, only: Option<&str>, client: Option<Clien
         };
         let seconds = start.elapsed().as_secs_f32();
         let (ok, detail) = match result {
-            Ok(layouts) => {
+            Ok((program, layouts)) => {
                 super::write_layout(&dir, &case.id, &layouts[0])?;
                 // Every option offered must be what the client asked for.
-                let mut unmet: Vec<String> = layouts.iter().flat_map(|l| case.expect.unmet(&l.building)).collect();
+                let mut unmet: Vec<String> = layouts.iter().flat_map(|l| case.expect.unmet(&program, &l.building)).collect();
                 unmet.dedup();
                 if case.expect.impossible {
                     unmet.push("should have been refused".into());

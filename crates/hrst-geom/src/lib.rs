@@ -40,6 +40,7 @@ pub fn room_color(kind: RoomKind) -> [f32; 4] {
         Hall => [0.90, 0.88, 0.84],
         Utility | Storage => [0.80, 0.82, 0.76],
         Garage => [0.72, 0.72, 0.72],
+        Prayer => [0.95, 0.80, 0.72],
     };
     [r, g, b, 1.0]
 }

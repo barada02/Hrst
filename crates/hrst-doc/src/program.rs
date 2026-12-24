@@ -15,6 +15,37 @@ impl Side {
     pub const ALL: [Side; 4] = [Side::North, Side::East, Side::South, Side::West];
 }
 
+/// Where in the house a room should be: along one side, or in a corner.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    North,
+    East,
+    South,
+    West,
+    NorthEast,
+    SouthEast,
+    SouthWest,
+    NorthWest,
+}
+
+impl Place {
+    /// The outside walls the room must have.
+    pub fn sides(self) -> &'static [Side] {
+        use Side::*;
+        match self {
+            Place::North => &[North],
+            Place::East => &[East],
+            Place::South => &[South],
+            Place::West => &[West],
+            Place::NorthEast => &[North, East],
+            Place::SouthEast => &[South, East],
+            Place::SouthWest => &[South, West],
+            Place::NorthWest => &[North, West],
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum RoomKind {
@@ -29,6 +60,7 @@ pub enum RoomKind {
     Utility,
     Storage,
     Garage,
+    Prayer,
 }
 
 /// Design rules for one kind of room. These are common-sense planning
@@ -60,6 +92,7 @@ impl RoomKind {
             Utility => (1400, 2.8, false, None),
             Storage => (900, 3.2, false, None),
             Garage => (2800, 2.6, false, None),
+            Prayer => (1200, 2.2, false, None),
         };
         KindRules { min_width, max_aspect, daylight, pass_through }
     }
@@ -94,9 +127,9 @@ pub struct RoomSpec {
     pub kind: RoomKind,
     /// Usable floor area in square metres.
     pub area_m2: f32,
-    /// The room must have an outside wall on this side.
+    /// The room must have an outside wall here; a corner means both sides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub side: Option<Side>,
+    pub side: Option<Place>,
     /// For an ensuite or walk-in closet: the only room it opens into.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private_to: Option<String>,
@@ -111,6 +144,8 @@ pub enum LinkKind {
     Open,
     /// Side by side, sharing a wall.
     Near,
+    /// Must not share a wall.
+    Apart,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -135,6 +170,10 @@ pub struct Program {
     /// Anything the author had to decide that the brief did not say.
     #[serde(default)]
     pub assumptions: Vec<String>,
+    /// Requests in the brief that this program cannot express. The client
+    /// must be told about these: no later check can notice them.
+    #[serde(default)]
+    pub unsupported: Vec<String>,
 }
 
 fn default_street() -> Side {
@@ -197,7 +236,14 @@ impl Program {
                 }
             }
         }
-        for l in &self.links {
+        for (i, l) in self.links.iter().enumerate() {
+            let clash = |o: &&LinkSpec| {
+                ((&o.a, &o.b) == (&l.a, &l.b) || (&o.a, &o.b) == (&l.b, &l.a))
+                    && (o.kind == LinkKind::Apart) != (l.kind == LinkKind::Apart)
+            };
+            if self.links[..i].iter().any(|o| clash(&o)) {
+                e.push(format!("'{}' and '{}' are asked to be both together and apart", l.a, l.b));
+            }
             for n in [&l.a, &l.b] {
                 if self.room_index(n).is_none() {
                     e.push(format!("link names unknown room '{n}'"));

@@ -149,7 +149,7 @@ pub fn check(program: &Program, building: &Building) -> Report {
                 format!("{}: windows are {:.0}% of floor area, need 10%", name(i), glass / area.max(0.01) * 100.0),
             );
         }
-        if let Some(side) = spec.side {
+        for &side in spec.side.map_or(&[][..], Place::sides) {
             r.add(
                 "orientation",
                 facts.faces_side(i, side),
@@ -178,6 +178,7 @@ pub fn check(program: &Program, building: &Building) -> Report {
                 (facts.ways(a, b).any(|o| o.kind == OpeningKind::Passage && o.width >= 1200), "wide opening between")
             }
             LinkKind::Near => (facts.shared_wall(a, b) >= 1000.0, "shared wall between"),
+            LinkKind::Apart => (facts.shared_wall(a, b) == 0.0, "no shared wall between"),
         };
         r.add("connection", ok, format!("{what} {} and {}", l.a, l.b));
     }
