@@ -342,3 +342,78 @@ pub fn twice_area(p: &[Point]) -> i64 {
         })
         .sum()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x0: i32, y0: i32, x1: i32, y1: i32) -> Rect {
+        Rect { x0, y0, x1, y1 }
+    }
+
+    /// Two rooms side by side below one wide room.
+    fn sample() -> Storey {
+        Storey::from_rects(
+            &[
+                ("A".into(), RoomKind::Living, rect(0, 0, 4000, 3000)),
+                ("B".into(), RoomKind::Bedroom, rect(4000, 0, 7000, 3000)),
+                ("C".into(), RoomKind::Hall, rect(0, 3000, 7000, 5000)),
+            ],
+            300,
+            100,
+            2700,
+        )
+    }
+
+    #[test]
+    fn finds_rooms_from_walls_alone() {
+        let s = sample();
+        let t = s.topology();
+        assert_eq!(t.faces.len(), 3);
+        assert_eq!(t.room_face.iter().flatten().count(), 3);
+        // Euler: V - E + F = 1 for a connected plan, not counting the outside.
+        assert_eq!(s.vertices.len() as i32 - s.walls.len() as i32 + 3, 1);
+        // C's lower side is split where the A/B wall meets it.
+        assert_eq!(t.faces[t.room_face[2].unwrap()].points.len(), 5);
+    }
+
+    #[test]
+    fn net_area_excludes_walls() {
+        let s = sample();
+        let t = s.topology();
+        let a = &t.faces[t.room_face[0].unwrap()];
+        assert_eq!(s.net_size(a), (3800, 2800));
+        assert!((s.net_area(a) - 3.8 * 2.8).abs() < 1e-9);
+        let c = &t.faces[t.room_face[2].unwrap()];
+        assert!((s.net_area(c) - 6.7 * 1.8).abs() < 1e-9);
+    }
+
+    #[test]
+    fn outside_walls_know_their_side() {
+        let s = sample();
+        let t = s.topology();
+        let mut count = HashMap::new();
+        for w in 0..s.walls.len() {
+            if let Some(side) = s.facing(&t, w) {
+                *count.entry(side).or_insert(0) += 1;
+            }
+        }
+        assert_eq!(count[&Side::South], 2);
+        assert_eq!(count[&Side::North], 1);
+        assert_eq!(count[&Side::West], 2);
+        assert_eq!(count[&Side::East], 2);
+    }
+
+    #[test]
+    fn moving_a_wall_reshapes_rooms() {
+        let mut s = sample();
+        for p in &mut s.vertices {
+            if p.x == 4000 {
+                p.x = 4500;
+            }
+        }
+        let t = s.topology();
+        assert_eq!(s.net_size(&t.faces[t.room_face[0].unwrap()]).0, 4300);
+        assert_eq!(s.net_size(&t.faces[t.room_face[1].unwrap()]).0, 2300);
+    }
+}
