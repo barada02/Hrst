@@ -1,6 +1,8 @@
 use hrst_doc::*;
 use hrst_geom::{room_color, wall_strip};
+use resvg::{tiny_skia, usvg};
 use std::fmt::Write;
+use std::sync::LazyLock;
 
 /// Draws one storey, north up. One pixel is 10 mm.
 pub fn plan_svg(b: &Building, storey: usize) -> String {
@@ -97,6 +99,21 @@ pub fn plan_svg(b: &Building, storey: usize) -> String {
     writeln!(o, r#"<text x="{sx:.1}" y="{sy:.1}" font-weight="600" letter-spacing="6" transform="rotate({spin} {sx:.1} {sy:.1})">STREET</text>"#).unwrap();
     writeln!(o, r##"</g><g transform="translate({:.1} 55)"><path d="M0 -34 L12 14 L0 5 L-12 14 Z" fill="#444"/><text y="38" font-size="20" fill="#444">N</text></g></svg>"##, w - 55.0).unwrap();
     o
+}
+
+pub fn plan_png(b: &Building, storey: usize) -> Result<Vec<u8>, String> {
+    // Loading the system's fonts is slow, so do it once.
+    static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbResolver::system);
+    let resolvers = usvg::Resolvers { font: &*FONTS, ..Default::default() };
+    let tree = usvg::Tree::from_str(&plan_svg(b, storey), &usvg::Options::default(), &resolvers)
+        .map_err(|e| e.to_string())?;
+    let size = tree.size();
+    // Keep the picture small enough to send to a model.
+    let scale = (1400.0 / size.width().max(size.height())).min(1.0);
+    let (w, h) = ((size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32);
+    let mut image = tiny_skia::Pixmap::new(w, h).ok_or("empty plan")?;
+    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut image.as_mut());
+    image.encode_png().map_err(|e| e.to_string())
 }
 
 fn escape(s: &str) -> String {

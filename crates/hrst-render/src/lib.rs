@@ -2,4 +2,4 @@
 
 mod plan;
 
-pub use plan::plan_svg;
+pub use plan::{plan_png, plan_svg};
