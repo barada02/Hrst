@@ -1,0 +1,8 @@
+[package]
+name = "hrst-solve"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+hrst-doc.workspace = true
+serde.workspace = true
