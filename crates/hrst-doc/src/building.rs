@@ -171,6 +171,78 @@ impl Storey {
             self.rooms.iter().map(|r| faces.iter().position(|f| f.contains(r.anchor))).collect();
         Topology { faces, sides, room_face }
     }
+
+    /// Usable floor area of a face in m2, excluding wall thickness.
+    /// Exact when all corners are right angles.
+    pub fn net_area(&self, f: &Face) -> f64 {
+        let n = f.points.len();
+        let mut area = twice_area(&f.points) as f64 / 2.0;
+        for i in 0..n {
+            let (p, q, r) = (f.points[i], f.points[(i + 1) % n], f.points[(i + 2) % n]);
+            let t0 = self.walls[f.walls[i]].thickness as f64 / 2.0;
+            let t1 = self.walls[f.walls[(i + 1) % n]].thickness as f64 / 2.0;
+            area -= ((q.x - p.x) as f64).hypot((q.y - p.y) as f64) * t0;
+            // The strips along two walls overlap at the corner between them.
+            area += t0 * t1 * cross(p, q, r).signum() as f64;
+        }
+        area / 1e6
+    }
+
+    /// Usable east-west and north-south size of a face in mm.
+    pub fn net_size(&self, f: &Face) -> (i32, i32) {
+        let n = f.points.len();
+        let (mut lo, mut hi) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
+        for i in 0..n {
+            let (p, q) = (f.points[i], f.points[(i + 1) % n]);
+            let t = self.walls[f.walls[i]].thickness / 2;
+            // Counter-clockwise, so the inside is on the left of p -> q.
+            if p.x == q.x {
+                let x = if q.y > p.y { p.x - t } else { p.x + t };
+                lo.0 = lo.0.min(x);
+                hi.0 = hi.0.max(x);
+            } else if p.y == q.y {
+                let y = if q.x > p.x { p.y + t } else { p.y - t };
+                lo.1 = lo.1.min(y);
+                hi.1 = hi.1.max(y);
+            }
+        }
+        (hi.0 - lo.0, hi.1 - lo.1)
+    }
+
+    /// The compass side a wall faces, if it is an outside wall.
+    pub fn facing(&self, topo: &Topology, wall: usize) -> Option<Side> {
+        let (a, b) = self.ends(&self.walls[wall]);
+        let (mut dx, mut dy) = (b.x - a.x, b.y - a.y);
+        match topo.sides[wall] {
+            [Some(_), None] => {}
+            [None, Some(_)] => (dx, dy) = (-dx, -dy),
+            _ => return None,
+        }
+        // Inside is now on the left, so outside is the right-hand normal.
+        let (nx, ny) = (dy, -dx);
+        Some(match (nx.abs() > ny.abs(), nx > 0, ny > 0) {
+            (true, true, _) => Side::East,
+            (true, false, _) => Side::West,
+            (false, _, true) => Side::North,
+            (false, _, false) => Side::South,
+        })
+    }
+
+    /// Outer bounds including wall thickness.
+    pub fn bounds(&self) -> Rect {
+        let mut r = Rect { x0: i32::MAX, y0: i32::MAX, x1: i32::MIN, y1: i32::MIN };
+        for w in &self.walls {
+            let (a, b) = self.ends(w);
+            let t = w.thickness / 2;
+            for p in [a, b] {
+                r.x0 = r.x0.min(p.x - t);
+                r.y0 = r.y0.min(p.y - t);
+                r.x1 = r.x1.max(p.x + t);
+                r.y1 = r.y1.max(p.y + t);
+            }
+        }
+        r
+    }
 }
 
 impl Face {
@@ -188,6 +260,10 @@ impl Face {
         }
         inside
     }
+}
+
+fn cross(a: Point, b: Point, c: Point) -> i64 {
+    (b.x - a.x) as i64 * (c.y - b.y) as i64 - (b.y - a.y) as i64 * (c.x - b.x) as i64
 }
 
 /// Twice the signed area (mm2); positive when counter-clockwise.
