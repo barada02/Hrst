@@ -209,3 +209,81 @@ fn solid(name: &str, color: [f32; 4], centre: (i32, i32), cuts: &[Block], filled
     }
     part
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn sample() -> Building {
+        let r = |x0, y0, x1, y1| Rect { x0, y0, x1, y1 };
+        let mut s = Storey::from_rects(
+            &[
+                ("A".into(), RoomKind::Living, r(1000, 1000, 5000, 4000)),
+                ("B".into(), RoomKind::Bedroom, r(5000, 1000, 8000, 4000)),
+            ],
+            300,
+            100,
+            2700,
+        );
+        let topo = s.topology();
+        let shared = (0..s.walls.len()).find(|&w| s.facing(&topo, w).is_none()).unwrap();
+        let south = (0..s.walls.len()).find(|&w| s.facing(&topo, w) == Some(Side::South)).unwrap();
+        for (w, kind, sill, height) in [(shared, OpeningKind::Door, 0, 2100), (south, OpeningKind::Window, 900, 1200)] {
+            s.openings.push(Opening { id: w as u32 + 1, wall: s.walls[w].id, kind, offset: 1000, width: 900, sill, height });
+        }
+        Building { plot: r(0, 0, 9000, 5000), setback: 500, street: Side::South, storeys: vec![s] }
+    }
+
+    fn volume(p: &Part) -> f64 {
+        p.indices
+            .chunks(3)
+            .map(|t| {
+                let [a, b, c] = [0, 1, 2].map(|i| p.positions[t[i] as usize].map(f64::from));
+                (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+                    + a[2] * (b[0] * c[1] - b[1] * c[0]))
+                    / 6.0
+            })
+            .sum()
+    }
+
+    #[test]
+    fn wall_volume_is_exact() {
+        let parts = build(&sample()).unwrap();
+        let walls = parts.iter().find(|p| p.name == "Ground walls").unwrap();
+        // Outer ring 7.3 x 3.3 minus 6.7 x 2.7, plus the 0.1 m partition.
+        let plan = 7.3 * 3.3 - 6.7 * 2.7 + 0.1 * 2.7;
+        let holes = 0.9 * 2.1 * 0.1 + 0.9 * 1.2 * 0.3;
+        assert!((volume(walls) - (plan * 2.7 - holes)).abs() < 1e-3, "{}", volume(walls));
+    }
+
+    #[test]
+    fn meshes_are_closed_and_face_outwards() {
+        for p in build(&sample()).unwrap() {
+            let mut edges: HashMap<_, i32> = HashMap::new();
+            let key = |i: u32| p.positions[i as usize].map(|v| (v * 1000.0).round() as i32);
+            for t in p.indices.chunks(3) {
+                for k in 0..3 {
+                    *edges.entry((key(t[k]), key(t[(k + 1) % 3]))).or_default() += 1;
+                }
+                let [a, b, c] = [0, 1, 2].map(|i| p.positions[t[i] as usize]);
+                let (u, v) = ([0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| c[i] - a[i]));
+                let cross =
+                    [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+                let n = p.normals[t[0] as usize];
+                assert!(cross[0] * n[0] + cross[1] * n[1] + cross[2] * n[2] > 0.0, "{}", p.name);
+            }
+            // Closed: every edge is used equally often in both directions.
+            for ((a, b), count) in &edges {
+                assert_eq!(edges.get(&(*b, *a)), Some(count), "open edge in {}", p.name);
+            }
+        }
+    }
+
+    #[test]
+    fn angled_walls_are_refused() {
+        let mut b = sample();
+        b.storeys[0].vertices[0].x -= 500;
+        assert!(build(&b).is_err());
+    }
+}
