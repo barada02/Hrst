@@ -1,0 +1,10 @@
+[package]
+name = "hrst-agent"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+hrst-doc.workspace = true
+hrst-solve.workspace = true
+serde_json.workspace = true
+ureq = { version = "3", features = ["json"] }
