@@ -48,6 +48,11 @@ pub fn solve(program: &Program, cfg: &Config) -> Result<Vec<Layout>, Vec<String>
     let mut errors = program.validate();
     if errors.is_empty() {
         errors = too_wide(program);
+        let (rooms, space) = (rooms_total(program), usable_space(program));
+        // Rooms may come out a little smaller than asked, but not this much.
+        if rooms * 0.9 > space {
+            errors.push(format!("impossible: {}", over_budget(rooms, space)));
+        }
     }
     if !errors.is_empty() {
         return Err(errors);
@@ -95,6 +100,37 @@ pub fn solve(program: &Program, cfg: &Config) -> Result<Vec<Layout>, Vec<String>
     best_failure
         .map(|l| vec![l])
         .ok_or_else(|| vec!["no arrangement gives every room a usable size; reduce or enlarge rooms".into()])
+}
+
+fn rooms_total(program: &Program) -> f32 {
+    program.rooms.iter().map(|r| r.area_m2).sum()
+}
+
+/// Roughly how much floor (m2) is left for rooms once the largest possible
+/// house has its walls.
+fn usable_space(program: &Program) -> f32 {
+    let (w, d) = program.buildable();
+    let inside = |v: i32| (v - 2 * EXTERIOR).max(0) as f32 / 1000.0;
+    let (w, d) = (inside(w), inside(d));
+    // Every inside wall is an edge of two rooms; treat rooms as squares.
+    let edges: f32 = program.rooms.iter().map(|r| 4.0 * r.area_m2.sqrt()).sum();
+    let walls = ((edges - 2.0 * (w + d)) / 2.0).max(0.0);
+    w * d - walls * INTERIOR as f32 / 1000.0
+}
+
+fn over_budget(rooms: f32, space: f32) -> String {
+    format!(
+        "the rooms add up to {rooms:.1} m2, but after setbacks and walls the plot has space for about {space:.1} m2; \
+         bring the total down to {:.1} m2 or less",
+        space * 0.97
+    )
+}
+
+/// If a program is hard to lay out because it is nearly too big for its plot,
+/// says so and by how much.
+pub fn space_hint(program: &Program) -> Option<String> {
+    let (rooms, space) = (rooms_total(program), usable_space(program));
+    (rooms > space * 0.97).then(|| over_budget(rooms, space))
 }
 
 /// Rooms that cannot fit even if they take the full width of the house.

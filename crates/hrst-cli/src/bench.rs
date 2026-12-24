@@ -177,7 +177,11 @@ pub fn run(config: &Config, out: &Path, only: Option<&str>, client: Option<Clien
                 let n = layouts.len();
                 (unmet.is_empty(), if unmet.is_empty() { format!("{n} option(s) {note}") } else { unmet.join("; ") })
             }
-            Err(why) => (case.expect.impossible && !broken, format!("no house: {why}")),
+            Err(why) => {
+                // Refusing with a reason is also a fair answer to a request Hrst cannot do.
+                let told = case.expect.unsupported && why.starts_with("conflict");
+                ((case.expect.impossible || told) && !broken, format!("no house: {why}"))
+            }
         };
         passed += ok as usize;
         println!("{}  {:<22} {seconds:>5.1}s  {detail}", if ok { "pass" } else { "FAIL" }, case.id);

@@ -263,15 +263,6 @@ impl Program {
                     "after setbacks only {:.1} x {:.1} m can be built on, which is too small",
                     w as f32 / 1000.0, d as f32 / 1000.0
                 ));
-            } else {
-                let rooms: f32 = self.rooms.iter().map(|r| r.area_m2).sum();
-                let build = w as f32 * d as f32 / 1e6;
-                // Walls take roughly a tenth of the footprint at best.
-                if rooms * 1.08 > build {
-                    e.push(format!(
-                        "impossible: rooms add up to {rooms:.1} m2 plus walls, but only {build:.1} m2 can be built on"
-                    ));
-                }
             }
         }
         e
