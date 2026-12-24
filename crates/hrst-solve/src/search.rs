@@ -45,7 +45,10 @@ pub struct Layout {
 /// If nothing passes every check, returns the single closest attempt; look at
 /// its `report`. `Err` means the program itself makes no sense.
 pub fn solve(program: &Program, cfg: &Config) -> Result<Vec<Layout>, Vec<String>> {
-    let errors = program.validate();
+    let mut errors = program.validate();
+    if errors.is_empty() {
+        errors = too_wide(program);
+    }
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -92,6 +95,24 @@ pub fn solve(program: &Program, cfg: &Config) -> Result<Vec<Layout>, Vec<String>
     best_failure
         .map(|l| vec![l])
         .ok_or_else(|| vec!["no arrangement gives every room a usable size; reduce or enlarge rooms".into()])
+}
+
+/// Rooms that cannot fit even if they take the full width of the house.
+fn too_wide(program: &Program) -> Vec<String> {
+    let (w, d) = program.buildable();
+    let inside = w.min(d) - 2 * EXTERIOR;
+    let m = |mm: i32| mm as f32 / 1000.0;
+    program
+        .rooms
+        .iter()
+        .filter(|r| r.kind.rules().min_width > inside)
+        .map(|r| {
+            format!(
+                "impossible: '{}' needs {:.1} m of usable width, but the house can only be {:.1} m wide inside",
+                r.name, m(r.kind.rules().min_width), m(inside)
+            )
+        })
+        .collect()
 }
 
 /// Which pairs of rooms sit next to each other.
