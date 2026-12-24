@@ -153,4 +153,81 @@ impl Program {
         let f = |v: f32| ((v - 2.0 * self.plot.setback_m) * 1000.0).round() as i32;
         (f(self.plot.width_m), f(self.plot.depth_m))
     }
+
+    /// Problems that make this program meaningless or impossible, worded so
+    /// that whoever wrote it (person or AI) can fix it.
+    pub fn validate(&self) -> Vec<String> {
+        let mut e = vec![];
+        let sane = |v: f32, lo: f32, hi: f32| v.is_finite() && v >= lo && v <= hi;
+        let p = &self.plot;
+        if !sane(p.width_m, 3.0, 200.0) || !sane(p.depth_m, 3.0, 200.0) {
+            e.push("plot width_m and depth_m must be between 3 and 200".into());
+        }
+        if !sane(p.setback_m, 0.0, 50.0) {
+            e.push("plot setback_m must be between 0 and 50".into());
+        }
+        if self.rooms.len() < 2 || self.rooms.len() > MAX_ROOMS {
+            e.push(format!("there must be 2 to {MAX_ROOMS} rooms, found {}", self.rooms.len()));
+        }
+        for (i, r) in self.rooms.iter().enumerate() {
+            if r.name.trim().is_empty() {
+                e.push(format!("room number {} has no name", i + 1));
+            }
+            if self.rooms[..i].iter().any(|o| o.name == r.name) {
+                e.push(format!("room name '{}' is used twice", r.name));
+            }
+            let min_w = r.kind.rules().min_width as f32 / 1000.0;
+            if !sane(r.area_m2, min_w * min_w, 400.0) {
+                e.push(format!(
+                    "'{}': area_m2 {} is out of range for a {} (at least {:.1})",
+                    r.name, r.area_m2, r.kind, min_w * min_w
+                ));
+            }
+            if let Some(owner) = &r.private_to {
+                match self.room_index(owner) {
+                    None => e.push(format!("'{}': private_to names unknown room '{owner}'", r.name)),
+                    Some(o) if o == i => e.push(format!("'{}' cannot be private to itself", r.name)),
+                    Some(o) if self.rooms[o].private_to.is_some() => {
+                        e.push(format!("'{}': private_to cannot point at another private room", r.name))
+                    }
+                    _ => {}
+                }
+                if r.kind.rules().pass_through.is_some() {
+                    e.push(format!("'{}': a {} cannot be private_to another room", r.name, r.kind));
+                }
+            }
+        }
+        for l in &self.links {
+            for n in [&l.a, &l.b] {
+                if self.room_index(n).is_none() {
+                    e.push(format!("link names unknown room '{n}'"));
+                }
+            }
+            if l.a == l.b {
+                e.push(format!("link joins '{}' to itself", l.a));
+            }
+        }
+        if !self.rooms.iter().any(|r| r.kind.rules().pass_through.is_some()) {
+            e.push("at least one hall, living, dining or kitchen room is needed to enter the house".into());
+        }
+        if e.is_empty() {
+            let (w, d) = self.buildable();
+            if w < 3000 || d < 3000 {
+                e.push(format!(
+                    "after setbacks only {:.1} x {:.1} m can be built on, which is too small",
+                    w as f32 / 1000.0, d as f32 / 1000.0
+                ));
+            } else {
+                let rooms: f32 = self.rooms.iter().map(|r| r.area_m2).sum();
+                let build = w as f32 * d as f32 / 1e6;
+                // Walls take roughly a tenth of the footprint at best.
+                if rooms * 1.08 > build {
+                    e.push(format!(
+                        "impossible: rooms add up to {rooms:.1} m2 plus walls, but only {build:.1} m2 can be built on"
+                    ));
+                }
+            }
+        }
+        e
+    }
 }
