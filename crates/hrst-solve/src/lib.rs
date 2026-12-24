@@ -10,6 +10,7 @@ mod openings;
 mod search;
 
 pub use check::{Check, Report, check};
+pub use search::{Config, Layout, solve};
 
 /// Wall thicknesses in mm.
 pub const EXTERIOR: i32 = 300;

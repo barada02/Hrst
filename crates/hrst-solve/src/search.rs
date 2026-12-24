@@ -5,7 +5,7 @@
 //! the footprint exactly, with no overlaps and no gaps, so the search only has
 //! to worry about whether the arrangement is a good one.
 
-use crate::{EXTERIOR, INTERIOR};
+use crate::{EXTERIOR, INTERIOR, check::Report, check::check, openings};
 use hrst_doc::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -14,6 +14,94 @@ pub(crate) const DOOR_WALL: i32 = 1120;
 pub(crate) const PASSAGE_WALL: i32 = 1600;
 /// Cuts land on this grid (mm).
 const GRID: i32 = 50;
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub seed: u64,
+    /// Independent searches from different random starts.
+    pub restarts: usize,
+    /// Moves tried per search.
+    pub iterations: usize,
+    /// How many different layouts to return at most.
+    pub options: usize,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config { seed: 1, restarts: 32, iterations: 40_000, options: 3 }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Layout {
+    pub building: Building,
+    pub report: Report,
+    /// Lower is better. Only comparable within one program.
+    pub cost: f32,
+}
+
+/// Finds up to `cfg.options` clearly different layouts, best first.
+///
+/// If nothing passes every check, returns the single closest attempt; look at
+/// its `report`. `Err` means the program itself makes no sense.
+pub fn solve(program: &Program, cfg: &Config) -> Result<Vec<Layout>, Vec<String>> {
+    let errors = program.validate();
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let problem = Problem::new(program);
+    let mut best_failure: Option<Layout> = None;
+    // A second, longer round only for programs that defeat the first one.
+    for round in 0..2u64 {
+        let iterations = cfg.iterations * if round == 0 { 1 } else { 5 };
+        let mut found = run_parallel(&problem, cfg.seed.wrapping_add(round << 32), cfg.restarts, iterations);
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let mut picked: Vec<(Layout, Vec<bool>)> = vec![];
+        for (cost, state) in found {
+            let rects = problem.rects(&state);
+            if rects.iter().any(|r| r.x1 - r.x0 < 600 || r.y1 - r.y0 < 600) {
+                continue;
+            }
+            let signature = adjacency(&rects);
+            let is_new = picked
+                .iter()
+                .all(|(_, s)| s.iter().zip(&signature).filter(|(a, b)| a != b).count() >= 3);
+            if !is_new {
+                continue;
+            }
+            let building = openings::build(program, &problem, &rects);
+            let report = check(program, &building);
+            let layout = Layout { building, report, cost };
+            if layout.report.passed() {
+                picked.push((layout, signature));
+                if picked.len() >= cfg.options.max(1) {
+                    break;
+                }
+            } else if best_failure
+                .as_ref()
+                .is_none_or(|b| layout.report.failures().count() < b.report.failures().count())
+            {
+                best_failure = Some(layout);
+            }
+        }
+        if !picked.is_empty() {
+            return Ok(picked.into_iter().map(|p| p.0).collect());
+        }
+    }
+    best_failure
+        .map(|l| vec![l])
+        .ok_or_else(|| vec!["no arrangement gives every room a usable size; reduce or enlarge rooms".into()])
+}
+
+/// Which pairs of rooms sit next to each other.
+fn adjacency(rects: &[Rect]) -> Vec<bool> {
+    let n = rects.len();
+    (0..n)
+        .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
+        .map(|(i, j)| shared(&rects[i], &rects[j]).0 >= DOOR_WALL)
+        .collect()
+}
 
 fn run_parallel(p: &Problem, seed: u64, restarts: usize, iterations: usize) -> Vec<(f32, State)> {
     let next = AtomicUsize::new(0);
