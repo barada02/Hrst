@@ -6,6 +6,9 @@
 //! and windows out of walls is then exact and cannot fail. Angled walls will
 //! need another method; `build` refuses them rather than drawing them wrong.
 
+mod glb;
+pub use glb::to_glb;
+
 use hrst_doc::*;
 
 /// Triangles of one material. Metres, y up, north towards -z (as in glTF).
@@ -285,5 +288,16 @@ mod tests {
         let mut b = sample();
         b.storeys[0].vertices[0].x -= 500;
         assert!(build(&b).is_err());
+    }
+
+    #[test]
+    fn glb_is_well_formed() {
+        let glb = to_glb(&build(&sample()).unwrap());
+        let word = |i: usize| u32::from_le_bytes(glb[i..i + 4].try_into().unwrap()) as usize;
+        assert_eq!((&glb[..4], word(4), word(8)), (&b"glTF"[..], 2, glb.len()));
+        let json: serde_json::Value = serde_json::from_slice(&glb[20..20 + word(12)]).unwrap();
+        let bin = 20 + word(12);
+        assert_eq!(word(bin), json["buffers"][0]["byteLength"].as_u64().unwrap() as usize);
+        assert_eq!(bin + 8 + word(bin), glb.len());
     }
 }
