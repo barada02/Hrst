@@ -1,3 +1,5 @@
+mod bench;
+
 use hrst_agent::{Client, Event, Outcome, Settings, design};
 use hrst_doc::Program;
 use hrst_solve::{Config, Layout, solve};
@@ -9,11 +11,14 @@ Hrst, step 0: from a written brief to a floor plan and a 3D model.
 
   hrst design \"<brief>\"     Ask the AI for a room program, then lay it out
   hrst solve <program.json>  Lay out a room program (no AI needed)
+  hrst bench                 Lay out the 20 benchmark programs (no AI needed)
+  hrst bench --live          Run the 20 benchmark briefs through the AI
 
 Options:
   --out <dir>      Where to write files (default: out)
   --options <n>    Different layouts to produce (default: 3)
   --seed <n>       Change this to get other layouts (default: 1)
+  --only <id>      Run one benchmark brief
 
 The AI is any OpenAI-compatible server, set with environment variables:
   HRST_BASE_URL    for example https://api.openai.com/v1 or http://localhost:11434/v1
@@ -23,12 +28,14 @@ The AI is any OpenAI-compatible server, set with environment variables:
 struct Args {
     words: Vec<String>,
     out: PathBuf,
+    live: bool,
+    only: Option<String>,
     config: Config,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut a =
-        Args { words: vec![], out: "out".into(), config: Config::default() };
+        Args { words: vec![], out: "out".into(), live: false, only: None, config: Config::default() };
     let mut it = std::env::args().skip(1);
     while let Some(word) = it.next() {
         let mut value = || it.next().ok_or(format!("{word} needs a value"));
@@ -37,6 +44,8 @@ fn parse_args() -> Result<Args, String> {
             "--out" => a.out = value()?.into(),
             "--options" => a.config.options = number(value()?)?.max(1) as usize,
             "--seed" => a.config.seed = number(value()?)?,
+            "--only" => a.only = Some(value()?),
+            "--live" => a.live = true,
             "--help" | "-h" => a.words.clear(),
             w if w.starts_with("--") => return Err(format!("unknown option {w}")),
             _ => a.words.push(word),
@@ -76,6 +85,7 @@ fn run() -> Result<bool, String> {
             let layouts = solve(&program, &args.config).map_err(|e| e.join("\n       "))?;
             finish(&args.out, &program, &layouts)
         }
+        ["bench"] => bench::run(&args.config, &args.out, args.only.as_deref(), args.live.then(client).transpose()?),
         [] => {
             println!("{HELP}");
             Ok(true)
