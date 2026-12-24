@@ -1,4 +1,5 @@
 mod bench;
+mod env;
 
 use hrst_agent::{Client, Event, Outcome, Settings, design};
 use hrst_doc::Program;
@@ -20,7 +21,8 @@ Options:
   --seed <n>       Change this to get other layouts (default: 1)
   --only <id>      Run one benchmark brief
 
-The AI is any OpenAI-compatible server, set with environment variables:
+The AI is any OpenAI-compatible server, set with environment variables
+or in a .env file:
   HRST_BASE_URL    for example https://api.openai.com/v1 or http://localhost:11434/v1
   HRST_MODEL       the model's name
   HRST_API_KEY     leave unset if the server needs none";
@@ -55,7 +57,8 @@ fn parse_args() -> Result<Args, String> {
 }
 
 fn client() -> Result<Client, String> {
-    let get = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+    let env = env::Env::load();
+    let get = |name: &str| env.get(name);
     Ok(Client::new(Settings {
         base_url: get("HRST_BASE_URL").ok_or("set HRST_BASE_URL first (see hrst --help)")?,
         model: get("HRST_MODEL").ok_or("set HRST_MODEL first (see hrst --help)")?,
@@ -95,11 +98,13 @@ fn run() -> Result<bool, String> {
 }
 
 fn run_design(args: &Args, brief: &str) -> Result<bool, String> {
-    let outcome = design(&client()?, brief, &args.config, |event| match event {
+    let client = client()?;
+    let outcome = design(&client, brief, &args.config, |event| match event {
         Event::Asking { attempt } => println!("Asking the model (attempt {attempt})..."),
         Event::Solving { program } => println!("Laying out {} rooms...", program.rooms.len()),
         Event::Rejected { problems } => problems.iter().for_each(|p| println!("  problem: {p}")),
     })?;
+    println!("Used {}", client.usage());
     match outcome {
         Outcome::Designed { program, layouts, .. } => finish(&args.out, &program, &layouts),
         Outcome::Conflict { reason } => {

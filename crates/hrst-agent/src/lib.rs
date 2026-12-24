@@ -5,7 +5,7 @@
 //! and if that fails the model hears exactly why and may try again.
 
 mod client;
-pub use client::{Client, Settings};
+pub use client::{Client, Settings, Usage};
 
 use hrst_doc::Program;
 use hrst_solve::{Config, Layout, solve};

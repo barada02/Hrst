@@ -4,7 +4,7 @@
 //! finished building. It is separate from the room program on purpose, so an
 //! AI cannot pass by leaving out the parts it found hard.
 
-use hrst_agent::{Client, Outcome, design};
+use hrst_agent::{Client, Event, Outcome, design};
 use hrst_doc::*;
 use hrst_solve::{Config, check::Facts, solve};
 use serde::Deserialize;
@@ -113,6 +113,7 @@ pub fn run(config: &Config, out: &Path, only: Option<&str>, client: Option<Clien
     for case in &cases {
         let start = Instant::now();
         let mut note = String::new();
+        let mut broken = false;
         // Ok(layouts) or Err(why it was refused).
         let result = match &client {
             None => match solve(&case.program, config) {
@@ -120,14 +121,34 @@ pub fn run(config: &Config, out: &Path, only: Option<&str>, client: Option<Clien
                 Ok(l) => Err(l[0].report.failures().map(|c| format!("{}: {}", c.rule, c.detail)).collect::<Vec<_>>().join("; ")),
                 Err(e) => Err(e.join("; ")),
             },
-            Some(client) => match design(client, &case.brief, config, |_| {})? {
-                Outcome::Designed { layouts, attempts, .. } => {
-                    note = format!("{attempts} attempt(s)");
-                    Ok(layouts)
+            Some(client) => {
+                // Keep everything the model said, to see why a brief failed.
+                let mut log = format!("{}\n", case.brief);
+                let outcome = design(client, &case.brief, config, |event| match event {
+                    Event::Asking { attempt } => log += &format!("\n== attempt {attempt}\n"),
+                    Event::Solving { program } => log += &serde_json::to_string_pretty(program).unwrap(),
+                    Event::Rejected { problems } => log += &format!("\nrejected:\n{}\n", problems.join("\n")),
+                });
+                let result = match outcome {
+                    Ok(Outcome::Designed { layouts, attempts, .. }) => {
+                        note = format!("after {attempts} attempt(s)");
+                        Ok(layouts)
+                    }
+                    Ok(Outcome::Conflict { reason }) => Err(format!("conflict: {reason}")),
+                    Ok(Outcome::GaveUp { problems, .. }) => Err(format!("gave up: {}", problems.join("; "))),
+                    // Nothing has worked yet, so this is probably a setup mistake.
+                    Err(e) if client.usage().requests == 0 => return Err(e),
+                    Err(e) => {
+                        broken = true;
+                        Err(format!("error: {e}"))
+                    }
+                };
+                if let Err(e) = &result {
+                    log += &format!("\n{e}\n");
                 }
-                Outcome::Conflict { reason } => Err(reason),
-                Outcome::GaveUp { problems, .. } => Err(format!("gave up: {}", problems.join("; "))),
-            },
+                super::write(&dir.join(format!("{}-ai.txt", case.id)), log.as_bytes())?;
+                result
+            }
         };
         let seconds = start.elapsed().as_secs_f32();
         let (ok, detail) = match result {
@@ -142,11 +163,14 @@ pub fn run(config: &Config, out: &Path, only: Option<&str>, client: Option<Clien
                 let n = layouts.len();
                 (unmet.is_empty(), if unmet.is_empty() { format!("{n} option(s) {note}") } else { unmet.join("; ") })
             }
-            Err(why) => (case.expect.impossible, format!("refused: {why}")),
+            Err(why) => (case.expect.impossible && !broken, format!("no house: {why}")),
         };
         passed += ok as usize;
         println!("{}  {:<22} {seconds:>5.1}s  {detail}", if ok { "pass" } else { "FAIL" }, case.id);
     }
     println!("\n{passed} of {} passed. Pictures are in {}", cases.len(), dir.display());
+    if let Some(client) = &client {
+        println!("Used {}", client.usage());
+    }
     Ok(passed == cases.len())
 }

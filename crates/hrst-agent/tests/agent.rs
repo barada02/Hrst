@@ -121,6 +121,15 @@ fn gives_up_eventually() {
 }
 
 #[test]
+fn waits_for_a_busy_server_and_counts_tokens() {
+    let mut good = call("submit_program", program(22.0));
+    good.1["usage"] = json!({"prompt_tokens": 900, "completion_tokens": 200});
+    let (client, _server) = serve(vec![(429, json!({})), good]);
+    assert!(matches!(run(&client), Ok(Outcome::Designed { attempts: 1, .. })));
+    assert_eq!(client.usage(), Usage { requests: 1, tokens_in: 900, tokens_out: 200 });
+}
+
+#[test]
 fn reports_server_errors() {
     let (client, _server) = serve(vec![(401, json!({"error": "bad key"}))]);
     let Err(e) = run(&client) else { panic!() };
