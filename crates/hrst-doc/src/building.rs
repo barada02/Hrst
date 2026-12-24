@@ -1,5 +1,6 @@
 use crate::program::{RoomKind, Side};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// A point in plan, in whole millimetres, so geometry is exact.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
@@ -242,6 +243,72 @@ impl Storey {
             }
         }
         r
+    }
+
+    /// Builds the wall graph for a set of rectangles that tile an area.
+    /// Shared sides become one wall, split wherever a third wall meets them.
+    pub fn from_rects(
+        rooms: &[(String, RoomKind, Rect)],
+        exterior: i32,
+        interior: i32,
+        height: i32,
+    ) -> Storey {
+        let mut corners: Vec<Point> = rooms
+            .iter()
+            .flat_map(|(_, _, r)| {
+                [(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)].map(|(x, y)| Point { x, y })
+            })
+            .collect();
+        corners.sort();
+        corners.dedup();
+
+        // How many rooms touch each segment: one means it is an outside wall.
+        let mut segments: HashMap<(usize, usize), u32> = HashMap::new();
+        let mut order = vec![];
+        for (_, _, r) in rooms {
+            for (horizontal, at, lo, hi) in
+                [(true, r.y0, r.x0, r.x1), (true, r.y1, r.x0, r.x1), (false, r.x0, r.y0, r.y1), (false, r.x1, r.y0, r.y1)]
+            {
+                let mut on: Vec<(i32, usize)> = corners
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, p)| {
+                        let (along, across) = if horizontal { (p.x, p.y) } else { (p.y, p.x) };
+                        (across == at && along >= lo && along <= hi).then_some((along, i))
+                    })
+                    .collect();
+                on.sort();
+                for pair in on.windows(2) {
+                    let key = (pair[0].1, pair[1].1);
+                    let count = segments.entry(key).or_insert_with(|| {
+                        order.push(key);
+                        0
+                    });
+                    *count += 1;
+                }
+            }
+        }
+        let walls = order
+            .iter()
+            .enumerate()
+            .map(|(i, key)| Wall {
+                id: i as u32 + 1,
+                a: key.0,
+                b: key.1,
+                thickness: if segments[key] == 1 { exterior } else { interior },
+            })
+            .collect();
+        let rooms = rooms
+            .iter()
+            .enumerate()
+            .map(|(i, (name, kind, r))| Room {
+                id: i as u32 + 1,
+                name: name.clone(),
+                kind: *kind,
+                anchor: Point { x: (r.x0 + r.x1) / 2, y: (r.y0 + r.y1) / 2 },
+            })
+            .collect();
+        Storey { name: "Ground".into(), height, vertices: corners, walls, openings: vec![], rooms }
     }
 }
 
