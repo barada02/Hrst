@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+hrst-doc = { path = "crates/hrst-doc" }
+hrst-solve = { path = "crates/hrst-solve" }
+hrst-geom = { path = "crates/hrst-geom" }
+hrst-render = { path = "crates/hrst-render" }
+hrst-agent = { path = "crates/hrst-agent" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# The solver is far too slow without optimisation, even in debug builds.
+[profile.dev]
+opt-level = 1
+[profile.dev.package.hrst-solve]
+opt-level = 3
