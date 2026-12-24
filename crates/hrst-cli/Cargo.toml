@@ -1,0 +1,17 @@
+[package]
+name = "hrst-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+hrst-doc.workspace = true
+hrst-solve.workspace = true
+hrst-geom.workspace = true
+hrst-render.workspace = true
+hrst-agent.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[[bin]]
+name = "hrst"
+path = "src/main.rs"

@@ -1,0 +1,105 @@
+use hrst_doc::Program;
+use hrst_solve::{Config, Layout, solve};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const HELP: &str = "\
+Hrst, step 0: from a written brief to a floor plan and a 3D model.
+
+  hrst solve <program.json>  Lay out a room program (no AI needed)
+
+Options:
+  --out <dir>      Where to write files (default: out)
+  --options <n>    Different layouts to produce (default: 3)
+  --seed <n>       Change this to get other layouts (default: 1)";
+
+struct Args {
+    words: Vec<String>,
+    out: PathBuf,
+    config: Config,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut a =
+        Args { words: vec![], out: "out".into(), config: Config::default() };
+    let mut it = std::env::args().skip(1);
+    while let Some(word) = it.next() {
+        let mut value = || it.next().ok_or(format!("{word} needs a value"));
+        let number = |v: String| v.parse::<u64>().map_err(|_| format!("'{v}' is not a whole number"));
+        match word.as_str() {
+            "--out" => a.out = value()?.into(),
+            "--options" => a.config.options = number(value()?)?.max(1) as usize,
+            "--seed" => a.config.seed = number(value()?)?,
+            "--help" | "-h" => a.words.clear(),
+            w if w.starts_with("--") => return Err(format!("unknown option {w}")),
+            _ => a.words.push(word),
+        }
+    }
+    Ok(a)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<bool, String> {
+    let args = parse_args()?;
+    let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+    match words[..] {
+        ["solve", file] => {
+            let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+            let program: Program = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
+            let layouts = solve(&program, &args.config).map_err(|e| e.join("\n       "))?;
+            finish(&args.out, &program, &layouts)
+        }
+        [] => {
+            println!("{HELP}");
+            Ok(true)
+        }
+        _ => Err("I did not understand that; see hrst --help (put the brief in quotes)".into()),
+    }
+}
+
+fn finish(out: &Path, program: &Program, layouts: &[Layout]) -> Result<bool, String> {
+    if !program.assumptions.is_empty() {
+        println!("Assumed:");
+        program.assumptions.iter().for_each(|a| println!("  - {a}"));
+    }
+    write(&out.join("program.json"), serde_json::to_string_pretty(program).unwrap().as_bytes())?;
+    for (i, layout) in layouts.iter().enumerate() {
+        let n = i + 1;
+        let failed: Vec<_> = layout.report.failures().collect();
+        println!("Option {n}: {} of {} checks pass", layout.report.checks.len() - failed.len(), layout.report.checks.len());
+        failed.iter().for_each(|c| println!("  FAILED {}: {}", c.rule, c.detail));
+        write_layout(out, &format!("option-{n}"), layout)?;
+    }
+    println!("Written to {}", out.display());
+    Ok(layouts.iter().all(|l| l.report.passed()))
+}
+
+/// Writes the building file, floor plan, 3D picture and 3D model.
+fn write_layout(out: &Path, name: &str, layout: &Layout) -> Result<(), String> {
+    let b = &layout.building;
+    let parts = hrst_geom::build(b)?;
+    let file = |end: &str| out.join(format!("{name}{end}"));
+    write(&file(".json"), serde_json::to_string_pretty(b).unwrap().as_bytes())?;
+    write(&file("-plan.svg"), hrst_render::plan_svg(b, 0).as_bytes())?;
+    write(&file("-plan.png"), &hrst_render::plan_png(b, 0)?)?;
+    write(&file("-view.png"), &hrst_render::view_png(b, &parts, 1100, 800)?)?;
+    write(&file(".glb"), &hrst_geom::to_glb(&parts))
+}
+
+fn write(path: &Path, data: &[u8]) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("{}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(fail)?;
+    }
+    std::fs::write(path, data).map_err(fail)
+}
