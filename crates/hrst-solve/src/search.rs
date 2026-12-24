@@ -553,3 +553,44 @@ fn anneal(p: &Problem, mut rng: Rng, iterations: usize) -> (f32, State) {
     }
     (best_cost, best)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Moves must never lose, duplicate or overlap a room.
+    #[test]
+    fn every_move_keeps_a_perfect_tiling() {
+        let rooms = (0..9)
+            .map(|i| RoomSpec {
+                name: format!("r{i}"),
+                kind: RoomKind::Living,
+                area_m2: 9.0 + i as f32,
+                side: None,
+                private_to: None,
+            })
+            .collect();
+        let program = Program {
+            plot: PlotSpec { width_m: 20.0, depth_m: 20.0, setback_m: 1.0 },
+            street: Side::South,
+            rooms,
+            links: vec![],
+            assumptions: vec![],
+        };
+        let p = Problem::new(&program);
+        let mut rng = Rng(7);
+        let mut s = State::random(&p, &mut rng);
+        for _ in 0..20_000 {
+            s.mutate(&p, &mut rng);
+            let rects = p.rects(&s);
+            let area: i64 = rects.iter().map(|r| (r.x1 - r.x0) as i64 * (r.y1 - r.y0) as i64).sum();
+            assert_eq!(area, s.w as i64 * s.h as i64);
+            for i in 0..9 {
+                for j in 0..i {
+                    let (a, b) = (&rects[i], &rects[j]);
+                    assert!(a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0);
+                }
+            }
+        }
+    }
+}
