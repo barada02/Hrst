@@ -10,11 +10,15 @@ mod glb;
 pub use glb::to_glb;
 
 use hrst_doc::*;
+use std::collections::BTreeMap;
 
 /// Triangles of one material. Metres, y up, north towards -z (as in glTF).
+/// Every four vertices are one rectangle.
 #[derive(Clone, Debug)]
 pub struct Part {
     pub name: String,
+    /// The room this is the floor of, as an index into `Storey::rooms`.
+    pub room: Option<usize>,
     pub color: [f32; 4],
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
@@ -66,11 +70,17 @@ pub fn wall_strip(s: &Storey, w: &Wall, lo: i32, hi: i32, thickness: i32) -> Opt
 
 /// Meshes the roofless building, so the rooms can be seen from above.
 pub fn build(b: &Building) -> Result<Vec<Part>, String> {
+    build_cut(b, i32::MAX)
+}
+
+/// Like [`build`], with everything higher than `cut` mm above the floor cut off.
+pub fn build_cut(b: &Building, cut: i32) -> Result<Vec<Part>, String> {
     let centre = ((b.plot.x0 + b.plot.x1) / 2, (b.plot.y0 + b.plot.y1) / 2);
     let mut parts = vec![solid("Plot", [0.60, 0.70, 0.50, 1.0], centre, &[block(b.plot, -300, -200)], |_| true)];
     let mut floor = 0;
     for s in &b.storeys {
         let topo = s.topology();
+        let top = floor + s.height.min(cut).max(1);
         let mut walls = vec![];
         let mut holes: Vec<Vec<Block>> = vec![];
         let (mut glass, mut doors, mut front) = (vec![], vec![], vec![]);
@@ -79,11 +89,14 @@ pub fn build(b: &Building) -> Result<Vec<Part>, String> {
             let len = s.wall_len(w) as i32;
             // Run past the ends by half the thickness so corners are filled.
             let t = w.thickness / 2;
-            walls.push(block(wall_strip(s, w, -t, len + t, w.thickness).ok_or_else(angled)?, floor, floor + s.height));
+            walls.push(block(wall_strip(s, w, -t, len + t, w.thickness).ok_or_else(angled)?, floor, top));
             let mut mine = vec![];
             for o in s.openings.iter().filter(|o| o.wall == w.id) {
                 let at = |t: i32| wall_strip(s, w, o.offset, o.offset + o.width, t).unwrap();
-                let (z0, z1) = (floor + o.sill, floor + o.sill + o.height);
+                let (z0, z1) = (floor + o.sill, (floor + o.sill + o.height).min(top));
+                if z0 >= z1 {
+                    continue;
+                }
                 mine.push(block(at(w.thickness), z0, z1));
                 match o.kind {
                     OpeningKind::Window => glass.push(block(at(30), z0, z1)),
@@ -112,13 +125,14 @@ pub fn build(b: &Building) -> Result<Vec<Part>, String> {
         parts.push(solid("Slab", [0.70, 0.69, 0.67, 1.0], centre, &outline, |c| {
             in_wall([c[0], c[1], floor + 1]) || topo.faces.iter().any(|f| f.contains(Point { x: c[0], y: c[1] }))
         }));
-        for (room, face) in s.rooms.iter().zip(&topo.room_face) {
+        for (i, (room, face)) in s.rooms.iter().zip(&topo.room_face).enumerate() {
             let Some(face) = face.map(|f| &topo.faces[f]) else { continue };
             let mut cuts = vec![block(face_bounds(face), floor, floor + 15)];
             cuts.extend(walls.iter().map(|w| [w[0], w[1], [floor, floor + 15]]));
-            parts.push(solid(&room.name, room_color(room.kind), centre, &cuts, |c| {
+            let finish = solid(&room.name, room_color(room.kind), centre, &cuts, |c| {
                 face.contains(Point { x: c[0], y: c[1] }) && !in_wall(c)
-            }));
+            });
+            parts.push(Part { room: Some(i), ..finish });
         }
         for (name, color, blocks) in [
             ("Doors", [0.62, 0.42, 0.26, 1.0], &doors),
@@ -171,7 +185,8 @@ fn solid(name: &str, color: [f32; 4], centre: (i32, i32), cuts: &[Block], filled
         }
     }
 
-    let mut part = Part { name: name.into(), color, positions: vec![], normals: vec![], indices: vec![] };
+    let mut part =
+        Part { name: name.into(), room: None, color, positions: vec![], normals: vec![], indices: vec![] };
     let world = |p: [i32; 3]| {
         [(p[0] - centre.0) as f32 / 1e3, p[2] as f32 / 1e3, -(p[1] - centre.1) as f32 / 1e3]
     };
@@ -212,6 +227,25 @@ fn solid(name: &str, color: [f32; 4], centre: (i32, i32), cuts: &[Block], filled
         }
     }
     part
+}
+
+/// The lines along which a part's surface bends, for drawing crisp outlines.
+pub fn edges(part: &Part) -> Vec<[[f32; 3]; 2]> {
+    // Rectangles lie on one grid, so neighbours always share a whole side.
+    let key = |p: [f32; 3]| p.map(|v| (v * 1000.0).round() as i32);
+    let mut sides: BTreeMap<[[i32; 3]; 2], ([[f32; 3]; 2], [f32; 3], bool)> = BTreeMap::new();
+    for (corners, normals) in part.positions.chunks_exact(4).zip(part.normals.chunks_exact(4)) {
+        for i in 0..4 {
+            let (a, b) = (corners[i], corners[(i + 1) % 4]);
+            let mut ends = [key(a), key(b)];
+            ends.sort();
+            sides
+                .entry(ends)
+                .and_modify(|(_, normal, bends)| *bends |= *normal != normals[0])
+                .or_insert(([a, b], normals[0], false));
+        }
+    }
+    sides.into_values().filter(|(_, _, bends)| *bends).map(|(line, _, _)| line).collect()
 }
 
 #[cfg(test)]
@@ -282,6 +316,33 @@ mod tests {
                 assert_eq!(edges.get(&(*b, *a)), Some(count), "open edge in {}", p.name);
             }
         }
+    }
+
+    #[test]
+    fn cutting_lowers_walls_and_what_is_in_them() {
+        let top = |parts: &[Part], name: &str| {
+            let part = parts.iter().find(|p| p.name == name)?;
+            part.positions.iter().map(|p| p[1]).reduce(f32::max)
+        };
+        let low = build_cut(&sample(), 1000).unwrap();
+        assert_eq!((top(&low, "Ground walls"), top(&low, "Doors"), top(&low, "Glass")), (Some(1.0), Some(1.0), Some(1.0)));
+        // Below the window sill there is no window left.
+        let lower = build_cut(&sample(), 500).unwrap();
+        assert_eq!((top(&lower, "Ground walls"), top(&lower, "Glass")), (Some(0.5), None));
+        let rooms: Vec<_> = low.iter().filter_map(|p| p.room).collect();
+        assert_eq!(rooms, [0, 1]);
+    }
+
+    #[test]
+    fn outlines_follow_the_bends_only() {
+        // A plain box, with an extra cut through the middle that must not show.
+        let cuts: [Block; 2] = [[[0, 2000], [0, 1000], [0, 3000]], [[500, 2000], [0, 1000], [0, 3000]]];
+        let part = solid("Box", [1.0; 4], (0, 0), &cuts, |_| true);
+        let length: f32 = edges(&part)
+            .iter()
+            .map(|[a, b]| (0..3).map(|i| (a[i] - b[i]).abs()).sum::<f32>())
+            .sum();
+        assert!((length - 4.0 * (2.0 + 1.0 + 3.0)).abs() < 1e-3, "{length}");
     }
 
     #[test]
