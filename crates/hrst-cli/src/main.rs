@@ -1,5 +1,4 @@
 mod bench;
-mod env;
 
 use hrst_agent::{Client, Event, Outcome, Settings, design};
 use hrst_doc::Program;
@@ -8,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const HELP: &str = "\
-Hrst, step 0: from a written brief to a floor plan and a 3D model.
+Hrst on the command line: from a written brief to a floor plan and a 3D model.
 
   hrst design \"<brief>\"     Ask the AI for a room program, then lay it out
   hrst solve <program.json>  Lay out a room program (no AI needed)
@@ -57,13 +56,11 @@ fn parse_args() -> Result<Args, String> {
 }
 
 fn client() -> Result<Client, String> {
-    let env = env::Env::load();
-    let get = |name: &str| env.get(name);
-    Ok(Client::new(Settings {
-        base_url: get("HRST_BASE_URL").ok_or("set HRST_BASE_URL first (see hrst --help)")?,
-        model: get("HRST_MODEL").ok_or("set HRST_MODEL first (see hrst --help)")?,
-        api_key: get("HRST_API_KEY"),
-    }))
+    let settings = Settings::from_env().map_err(|e| format!("{e} (see hrst --help)"))?;
+    match settings.problem() {
+        Some(problem) => Err(problem.into()),
+        None => Ok(Client::new(settings)),
+    }
 }
 
 fn main() -> ExitCode {
@@ -103,6 +100,7 @@ fn run_design(args: &Args, brief: &str) -> Result<bool, String> {
         Event::Asking { attempt } => println!("Asking the model (attempt {attempt})..."),
         Event::Solving { program } => println!("Laying out {} rooms...", program.rooms.len()),
         Event::Rejected { problems } => problems.iter().for_each(|p| println!("  problem: {p}")),
+        Event::Thinking(_) | Event::Words(_) | Event::Writing(_) => {}
     })?;
     println!("Used {}", client.usage());
     match outcome {
@@ -111,6 +109,7 @@ fn run_design(args: &Args, brief: &str) -> Result<bool, String> {
             println!("The brief cannot be met: {reason}");
             Ok(false)
         }
+        Outcome::Said { text } => Err(format!("the model only said: {text}")),
         Outcome::GaveUp { closest: Some((program, layout)), .. } => {
             println!("No layout passes every check. Writing the closest one.");
             finish(&args.out, &program, &[layout])

@@ -142,6 +142,8 @@ pub fn run(config: &Config, out: &Path, only: Option<&str>, client: Option<Clien
                     Event::Asking { attempt } => log += &format!("\n== attempt {attempt}\n"),
                     Event::Solving { program } => log += &serde_json::to_string_pretty(program).unwrap(),
                     Event::Rejected { problems } => log += &format!("\nrejected:\n{}\n", problems.join("\n")),
+                    Event::Words(text) => log += text,
+                    Event::Thinking(_) | Event::Writing(_) => {}
                 });
                 let result = match outcome {
                     Ok(Outcome::Designed { program, layouts, attempts }) => {
@@ -149,6 +151,7 @@ pub fn run(config: &Config, out: &Path, only: Option<&str>, client: Option<Clien
                         Ok((program, layouts))
                     }
                     Ok(Outcome::Conflict { reason }) => Err(format!("conflict: {reason}")),
+                    Ok(Outcome::Said { text }) => Err(format!("only said: {text}")),
                     Ok(Outcome::GaveUp { problems, .. }) => Err(format!("gave up: {}", problems.join("; "))),
                     // Nothing has worked yet, so this is probably a setup mistake.
                     Err(e) if client.usage().requests == 0 => return Err(e),
