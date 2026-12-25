@@ -122,3 +122,21 @@ fn corners_and_keeping_apart() {
     p.links.push(LinkSpec { a: "Kitchen".into(), b: "Bathroom".into(), kind: LinkKind::Door });
     assert!(solve(&p, &Config::default()).unwrap_err()[0].contains("together and apart"));
 }
+
+#[test]
+fn a_replay_ends_at_the_layout() {
+    let p = program();
+    let quiet = solve(&p, &Config::default()).unwrap();
+    let traced = solve(&p, &Config { trace: 20, ..Config::default() }).unwrap();
+    assert!(quiet[0].trace.is_empty() && quiet.len() == traced.len());
+    for (a, b) in quiet.iter().zip(&traced) {
+        // Watching changes nothing.
+        assert_eq!(serde_json::to_string(&a.building).unwrap(), serde_json::to_string(&b.building).unwrap());
+        assert_eq!(b.trace.len(), 21);
+        let s = &b.building.storeys[0];
+        let last = b.trace.last().unwrap();
+        for (room, tile) in s.rooms.iter().zip(last) {
+            assert_eq!((room.anchor.x, room.anchor.y), ((tile.x0 + tile.x1) / 2, (tile.y0 + tile.y1) / 2));
+        }
+    }
+}

@@ -24,11 +24,13 @@ pub struct Config {
     pub iterations: usize,
     /// How many different layouts to return at most.
     pub options: usize,
+    /// Moments to keep from the search that found each layout. 0 for none.
+    pub trace: usize,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { seed: 1, restarts: 32, iterations: 40_000, options: 3 }
+        Config { seed: 1, restarts: 32, iterations: 40_000, options: 3, trace: 0 }
     }
 }
 
@@ -38,6 +40,9 @@ pub struct Layout {
     pub report: Report,
     /// Lower is better. Only comparable within one program.
     pub cost: f32,
+    /// How the search got here: every room's place on the plot, moment by
+    /// moment. The last one is this layout. Empty unless asked for.
+    pub trace: Vec<Vec<Rect>>,
 }
 
 /// Finds up to `cfg.options` clearly different layouts, best first.
@@ -58,15 +63,16 @@ pub fn solve(program: &Program, cfg: &Config) -> Result<Vec<Layout>, Vec<String>
         return Err(errors);
     }
     let problem = Problem::new(program);
-    let mut best_failure: Option<Layout> = None;
+    let mut best_failure: Option<(Layout, Search)> = None;
     // A second, longer round only for programs that defeat the first one.
     for round in 0..2u64 {
         let iterations = cfg.iterations * if round == 0 { 1 } else { 5 };
-        let mut found = run_parallel(&problem, cfg.seed.wrapping_add(round << 32), cfg.restarts, iterations);
-        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let seed = cfg.seed.wrapping_add(round << 32);
+        let mut found = run_parallel(&problem, seed, cfg.restarts, iterations);
+        found.sort_by(|a, b| a.1.total_cmp(&b.1));
 
         let mut picked: Vec<(Layout, Vec<bool>)> = vec![];
-        for (cost, state) in found {
+        for (search, cost, state) in found {
             let rects = problem.rects(&state);
             if rects.iter().any(|r| r.x1 - r.x0 < 600 || r.y1 - r.y0 < 600) {
                 continue;
@@ -80,26 +86,29 @@ pub fn solve(program: &Program, cfg: &Config) -> Result<Vec<Layout>, Vec<String>
             }
             let building = openings::build(program, &problem, &rects);
             let report = check(program, &building);
-            let layout = Layout { building, report, cost };
+            let mut layout = Layout { building, report, cost, trace: vec![] };
             if layout.report.passed() {
+                layout.trace = search.replay(&problem, cfg.trace, &layout.building.plot);
                 picked.push((layout, signature));
                 if picked.len() >= cfg.options.max(1) {
                     break;
                 }
             } else if best_failure
                 .as_ref()
-                .is_none_or(|b| layout.report.failures().count() < b.report.failures().count())
+                .is_none_or(|(b, _)| layout.report.failures().count() < b.report.failures().count())
             {
-                best_failure = Some(layout);
+                best_failure = Some((layout, search));
             }
         }
         if !picked.is_empty() {
             return Ok(picked.into_iter().map(|p| p.0).collect());
         }
     }
-    best_failure
-        .map(|l| vec![l])
-        .ok_or_else(|| vec!["no arrangement gives every room a usable size; reduce or enlarge rooms".into()])
+    let Some((mut layout, search)) = best_failure else {
+        return Err(vec!["no arrangement gives every room a usable size; reduce or enlarge rooms".into()]);
+    };
+    layout.trace = search.replay(&problem, cfg.trace, &layout.building.plot);
+    Ok(vec![layout])
 }
 
 fn rooms_total(program: &Program) -> f32 {
@@ -160,21 +169,58 @@ fn adjacency(rects: &[Rect]) -> Vec<bool> {
         .collect()
 }
 
-fn run_parallel(p: &Problem, seed: u64, restarts: usize, iterations: usize) -> Vec<(f32, State)> {
+/// One search from one random start. Running it again gives the same result.
+#[derive(Clone, Copy)]
+struct Search {
+    seed: u64,
+    restart: usize,
+    iterations: usize,
+}
+
+impl Search {
+    fn run(&self, p: &Problem, watch: impl FnMut(usize, &State)) -> (f32, State) {
+        let rng = Rng(self.seed ^ (self.restart as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        anneal(p, rng, self.iterations, watch)
+    }
+
+    /// Searches once more and keeps `moments` of it, centred on the plot.
+    fn replay(&self, p: &Problem, moments: usize, plot: &Rect) -> Vec<Vec<Rect>> {
+        if moments == 0 {
+            return vec![];
+        }
+        let every = (self.iterations / moments).max(1);
+        let centred = |s: &State| -> Vec<Rect> {
+            let (dx, dy) = ((plot.x0 + plot.x1 - s.w) / 2, (plot.y0 + plot.y1 - s.h) / 2);
+            let moved = |r: Rect| Rect { x0: r.x0 + dx, y0: r.y0 + dy, x1: r.x1 + dx, y1: r.y1 + dy };
+            p.rects(s).into_iter().map(moved).collect()
+        };
+        let mut out = vec![];
+        let (_, best) = self.run(p, |step, state| {
+            if step % every == 0 {
+                out.push(centred(state));
+            }
+        });
+        out.push(centred(&best));
+        out
+    }
+}
+
+fn run_parallel(p: &Problem, seed: u64, restarts: usize, iterations: usize) -> Vec<(Search, f32, State)> {
     let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(restarts.max(1));
-    let mut all: Vec<(usize, (f32, State))> = std::thread::scope(|s| {
+    let mut all: Vec<(Search, f32, State)> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..threads)
             .map(|_| {
                 s.spawn(|| {
                     let mut mine = vec![];
                     loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        if i >= restarts {
+                        let restart = next.fetch_add(1, Ordering::Relaxed);
+                        if restart >= restarts {
                             return mine;
                         }
-                        let rng = Rng(seed ^ (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-                        mine.push((i, anneal(p, rng, iterations)));
+                        let search = Search { seed, restart, iterations };
+                        let (cost, state) = search.run(p, |_, _| {});
+                        mine.push((search, cost, state));
                     }
                 })
             })
@@ -182,8 +228,8 @@ fn run_parallel(p: &Problem, seed: u64, restarts: usize, iterations: usize) -> V
         handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
     });
     // Same seed, same answer, however the threads were scheduled.
-    all.sort_by_key(|a| a.0);
-    all.into_iter().map(|a| a.1).collect()
+    all.sort_by_key(|a| a.0.restart);
+    all
 }
 
 // ---------------------------------------------------------------- the problem
@@ -578,7 +624,8 @@ impl State {
 }
 
 /// Simulated annealing: accept worse layouts often at first, rarely later.
-fn anneal(p: &Problem, mut rng: Rng, iterations: usize) -> (f32, State) {
+/// `watch` sees the layout at the start of every step.
+fn anneal(p: &Problem, mut rng: Rng, iterations: usize, mut watch: impl FnMut(usize, &State)) -> (f32, State) {
     const HOT: f32 = 5.0;
     const COLD: f32 = 0.03;
     let mut rects = vec![Rect { x0: 0, y0: 0, x1: 0, y1: 0 }; p.n];
@@ -586,6 +633,7 @@ fn anneal(p: &Problem, mut rng: Rng, iterations: usize) -> (f32, State) {
     let mut now_cost = p.cost(&now, &mut rects);
     let (mut best, mut best_cost) = (now, now_cost);
     for step in 0..iterations {
+        watch(step, &now);
         let heat = HOT * (COLD / HOT).powf(step as f32 / iterations as f32);
         let mut next = now;
         next.mutate(p, &mut rng);

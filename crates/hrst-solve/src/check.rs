@@ -10,6 +10,8 @@ pub struct Check {
     pub rule: &'static str,
     pub ok: bool,
     pub detail: String,
+    /// The rooms it is about. Empty if it is about the whole house.
+    pub rooms: Vec<usize>,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -25,7 +27,10 @@ impl Report {
         self.checks.iter().filter(|c| !c.ok)
     }
     fn add(&mut self, rule: &'static str, ok: bool, detail: String) {
-        self.checks.push(Check { rule, ok, detail });
+        self.add_for(&[], rule, ok, detail);
+    }
+    fn add_for(&mut self, rooms: &[usize], rule: &'static str, ok: bool, detail: String) {
+        self.checks.push(Check { rule, ok, detail, rooms: rooms.to_vec() });
     }
 }
 
@@ -39,7 +44,8 @@ impl<'a> Facts<'a> {
     pub fn new(storey: &'a Storey) -> Self {
         Facts { storey, topo: storey.topology() }
     }
-    fn face(&self, room: usize) -> Option<&Face> {
+    /// The enclosed area a room fills, if it is enclosed at all.
+    pub fn face(&self, room: usize) -> Option<&Face> {
         self.topo.room_face[room].map(|f| &self.topo.faces[f])
     }
     pub fn area(&self, room: usize) -> f64 {
@@ -49,7 +55,8 @@ impl<'a> Facts<'a> {
         self.topo.sides[wall]
             .map(|f| f.and_then(|f| self.topo.room_face.iter().position(|r| *r == Some(f))))
     }
-    fn openings_of(&self, room: usize) -> impl Iterator<Item = (&Opening, usize)> {
+    /// Openings in the walls around a room, with the index of the wall.
+    pub fn openings_of(&self, room: usize) -> impl Iterator<Item = (&Opening, usize)> {
         self.storey.openings.iter().filter_map(move |o| {
             let w = self.storey.wall_index(o.wall)?;
             self.rooms_beside(w).contains(&Some(room)).then_some((o, w))
@@ -123,13 +130,15 @@ pub fn check(program: &Program, building: &Building) -> Report {
         // Halls are whatever is needed to connect the rooms, so allow more.
         let (lo, hi) = if spec.kind == RoomKind::Hall { (0.5, 1.6) } else { (0.85, 1.15) };
         let ratio = area / spec.area_m2 as f64;
-        r.add(
+        r.add_for(
+            &[i],
             "room area",
             ratio >= lo && ratio <= hi,
             format!("{}: {area:.1} m2, asked for {:.1}", name(i), spec.area_m2),
         );
         let (w, h) = facts.face(i).map_or((0, 0), |f| storey.net_size(f));
-        r.add(
+        r.add_for(
+            &[i],
             "usable shape",
             w.min(h) >= rules.min_width && w.max(h) as f32 <= rules.max_aspect * w.min(h) as f32,
             format!(
@@ -143,14 +152,16 @@ pub fn check(program: &Program, building: &Building) -> Report {
                 .filter(|(o, w)| o.kind == OpeningKind::Window && storey.facing(&facts.topo, *w).is_some())
                 .map(|(o, _)| o.width as f64 * o.height as f64 / 1e6)
                 .sum();
-            r.add(
+            r.add_for(
+                &[i],
                 "daylight",
                 glass >= area * 0.10,
                 format!("{}: windows are {:.0}% of floor area, need 10%", name(i), glass / area.max(0.01) * 100.0),
             );
         }
         for &side in spec.side.map_or(&[][..], Place::sides) {
-            r.add(
+            r.add_for(
+                &[i],
                 "orientation",
                 facts.faces_side(i, side),
                 format!("{} on the {} side", name(i), format!("{side:?}").to_lowercase()),
@@ -158,11 +169,12 @@ pub fn check(program: &Program, building: &Building) -> Report {
         }
         if spec.kind == RoomKind::Garage {
             let ok = facts.openings_of(i).any(|(o, _)| o.kind == OpeningKind::GarageDoor);
-            r.add("garage door", ok, format!("{} opens to the outside", name(i)));
+            r.add_for(&[i], "garage door", ok, format!("{} opens to the outside", name(i)));
         }
         if let Some(owner) = spec.private_to.as_ref().and_then(|o| program.room_index(o)) {
             let others = (0..program.rooms.len()).any(|j| j != owner && facts.ways(i, j).next().is_some());
-            r.add(
+            r.add_for(
+                &[i, owner],
                 "private room",
                 facts.ways(i, owner).next().is_some() && !others,
                 format!("{} opens only into {}", name(i), name(owner)),
@@ -180,7 +192,7 @@ pub fn check(program: &Program, building: &Building) -> Report {
             LinkKind::Near => (facts.shared_wall(a, b) >= 1000.0, "shared wall between"),
             LinkKind::Apart => (facts.shared_wall(a, b) == 0.0, "no shared wall between"),
         };
-        r.add("connection", ok, format!("{what} {} and {}", l.a, l.b));
+        r.add_for(&[a, b], "connection", ok, format!("{what} {} and {}", l.a, l.b));
     }
 
     // Openings fit in their walls and leave space between each other.
@@ -224,7 +236,7 @@ pub fn check(program: &Program, building: &Building) -> Report {
     for i in 0..n {
         // A garage may be entered from outside only.
         if program.rooms[i].kind != RoomKind::Garage {
-            r.add("reachable", reached[i], format!("{} without crossing a private room", name(i)));
+            r.add_for(&[i], "reachable", reached[i], format!("{} without crossing a private room", name(i)));
         }
     }
     r
