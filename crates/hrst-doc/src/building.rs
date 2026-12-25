@@ -84,6 +84,54 @@ pub struct Building {
     pub storeys: Vec<Storey>,
 }
 
+impl Building {
+    /// Whether the parts fit together at all. The rest of the code relies on
+    /// this, so ask it about every building that was read from a file.
+    pub fn sound(&self) -> Result<(), String> {
+        let near = |v: i32| (-1_000_000..=1_000_000).contains(&v);
+        let size = |v: i32| (0..=100_000).contains(&v);
+        let p = &self.plot;
+        if ![p.x0, p.y0, p.x1, p.y1].into_iter().all(near) || p.x0 >= p.x1 || p.y0 >= p.y1 || !size(self.setback) {
+            return Err("the plot has no sensible size".into());
+        }
+        if self.storeys.is_empty() || self.storeys.len() > 10 {
+            return Err("there must be 1 to 10 storeys".into());
+        }
+        for s in &self.storeys {
+            let name = &s.name;
+            if s.walls.len() < 3 || s.walls.len() > 200 || s.openings.len() > 200 || s.rooms.len() > 100 {
+                return Err(format!("{name}: the number of walls, openings or rooms makes no sense"));
+            }
+            if s.height < 1 || !size(s.height) || !s.vertices.iter().all(|v| near(v.x) && near(v.y)) {
+                return Err(format!("{name}: a height or a corner is out of range"));
+            }
+            for (i, w) in s.walls.iter().enumerate() {
+                let (Some(a), Some(b)) = (s.vertices.get(w.a), s.vertices.get(w.b)) else {
+                    return Err(format!("{name}: wall {} ends at a corner that does not exist", w.id));
+                };
+                if a == b || w.thickness < 1 || w.thickness > 5000 {
+                    return Err(format!("{name}: wall {} has no length or a strange thickness", w.id));
+                }
+                if s.walls[..i].iter().any(|v| v.id == w.id) {
+                    return Err(format!("{name}: two walls have the number {}", w.id));
+                }
+            }
+            for o in &s.openings {
+                if s.wall_index(o.wall).is_none() {
+                    return Err(format!("{name}: opening {} is in a wall that does not exist", o.id));
+                }
+                if ![o.offset, o.width, o.sill, o.height].into_iter().all(size) || o.width == 0 || o.height == 0 {
+                    return Err(format!("{name}: opening {} has a size that makes no sense", o.id));
+                }
+            }
+            if !s.rooms.iter().all(|r| near(r.anchor.x) && near(r.anchor.y)) {
+                return Err(format!("{name}: a room is out of range"));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// An enclosed area found by walking the walls, counter-clockwise.
 #[derive(Clone, Debug)]
 pub struct Face {
@@ -402,6 +450,28 @@ mod tests {
         assert_eq!(count[&Side::North], 1);
         assert_eq!(count[&Side::West], 2);
         assert_eq!(count[&Side::East], 2);
+    }
+
+    #[test]
+    fn broken_files_are_noticed() {
+        let good = Building { plot: rect(-1000, -1000, 8000, 6000), setback: 500, street: Side::South, storeys: vec![sample()] };
+        assert_eq!(good.sound(), Ok(()));
+        let breaks: [fn(&mut Building); 6] = [
+            |b| b.plot.x1 = -2000,
+            |b| b.storeys.clear(),
+            |b| b.storeys[0].walls[2].b = 99,
+            |b| b.storeys[0].walls[2].a = b.storeys[0].walls[2].b,
+            |b| b.storeys[0].vertices[0].x = i32::MIN,
+            |b| {
+                let kind = OpeningKind::Door;
+                b.storeys[0].openings.push(Opening { id: 1, wall: 77, kind, offset: 1, width: 1, sill: 0, height: 1 });
+            },
+        ];
+        for (i, spoil) in breaks.iter().enumerate() {
+            let mut b = good.clone();
+            spoil(&mut b);
+            assert!(b.sound().is_err(), "case {i}");
+        }
     }
 
     #[test]
