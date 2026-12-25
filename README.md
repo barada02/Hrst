@@ -11,6 +11,18 @@ The window has the conversation on the left and the house on the right, in 3D an
 a floor plan. Everything in it is Rust: the 3D view is drawn with `wgpu`, the rest
 with `egui`. There is no browser and no JavaScript inside.
 
+## Get it
+
+Download `Hrst.exe` from the
+[releases](https://github.com/barada02/Hrst/releases). It needs 64-bit Windows 10 or 11.
+There is nothing to install: put the file in a folder of your choice and double-click it.
+To have it in the Start menu or on the taskbar, right-click the file, or its icon on the
+taskbar while it is open, and pin it.
+
+Windows may warn that the publisher is unknown, because the file is not signed.
+
+To build it yourself, or to work on the code, see [docs/DEVELOPING.md](docs/DEVELOPING.md).
+
 ## Use the window
 
 ```
@@ -67,6 +79,7 @@ model (`.glb`) and the building itself (`.json`). The window opens those `.json`
 
 ## Limits
 
+- There is no undo yet. Earlier houses stay in the conversation, with a Show button.
 - You cannot move a single wall yet. Changes go through the room program, and the
   house is laid out again.
 - One storey, a rectangular outline, rectangular rooms, at most 16 rooms, no roof.
