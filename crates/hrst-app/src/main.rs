@@ -13,6 +13,7 @@ mod camera;
 mod chat;
 mod details;
 mod gpu;
+mod icon;
 mod plan_view;
 mod project;
 mod reveal;
@@ -114,25 +115,9 @@ fn read_args(mut args: impl Iterator<Item = String>) -> Result<Start, String> {
     Ok(start)
 }
 
-/// A white house on a tile of fired clay.
 fn icon() -> IconData {
     const SIZE: u32 = 64;
-    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for i in 0..SIZE * SIZE {
-        // From -1 to 1 across the tile, y pointing down.
-        let at = |v: u32| (v as f32 + 0.5) / SIZE as f32 * 2.0 - 1.0;
-        let (x, y) = (at(i % SIZE).abs(), at(i / SIZE));
-        let tile = (x - 0.62).max(0.0).hypot((y.abs() - 0.62).max(0.0)) < 0.34;
-        let roof = y < -0.02 && x < (y + 0.62) * 1.1;
-        let body = (-0.02..0.56).contains(&y) && x < 0.46;
-        let door = y > 0.14 && x < 0.13;
-        rgba.extend(match (tile, (roof || body) && !door) {
-            (false, _) => [0; 4],
-            (true, true) => [255, 250, 244, 255],
-            (true, false) => [228, 128, 82, 255],
-        });
-    }
-    IconData { rgba, width: SIZE, height: SIZE }
+    IconData { rgba: icon::draw(SIZE), width: SIZE, height: SIZE }
 }
 
 #[cfg(test)]

@@ -15,3 +15,6 @@ bytemuck = "1"
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "system_fonts", "wgpu"] }
 rfd = { version = "0.18", default-features = false }
 keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
+
+[build-dependencies]
+embed-resource = "3"
