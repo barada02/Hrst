@@ -99,13 +99,22 @@ start by trying these.
 
 ## Make a release
 
-Change the version in `Cargo.toml`, commit, then build in PowerShell. The extra flags keep
-your folder names, and so your user name, out of the file:
+Change the version in `Cargo.toml`, commit and push, then build in PowerShell. The extra
+flags keep your folder names, and so your user name, out of the files: `RUSTFLAGS` for the
+Rust code, `CFLAGS` for the encryption library, which is written in C. Everything is
+compiled again, which takes about 20 minutes.
 
 ```powershell
 $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$HOME\.cargo=cargo --remap-path-prefix=$PWD=hrst"
-$env:CARGO_TARGET_DIR = "target\publish"
+$env:CFLAGS = "-d1trimfile:$HOME\"
+$env:CARGO_TARGET_DIR = "$PWD\target\publish"
 cargo build --release --locked -p hrst-app -p hrst-cli
 Copy-Item target\publish\release\hrst-app.exe target\publish\Hrst.exe
-gh release create v0.2.0 target\publish\Hrst.exe target\publish\release\hrst.exe --title "Hrst 0.2.0" --notes "What is new"
+Copy-Item target\publish\release\hrst.exe target\publish\hrst-cli.exe
+```
+
+Search both files for your user name before publishing them. Then:
+
+```powershell
+gh release create v0.2.0 target\publish\Hrst.exe target\publish\hrst-cli.exe --title "Hrst 0.2.0" --notes "What is new"
 ```
