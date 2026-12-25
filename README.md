@@ -7,19 +7,42 @@ brief into a room program (rooms, sizes, connections, sides). It never picks a
 coordinate. Hrst lays the rooms out, checks the result, and tells the model what
 failed so it can try again.
 
-Status: step 0, a command-line program. There is no window yet.
+The window has the conversation on the left and the house on the right, in 3D and as
+a floor plan. Everything in it is Rust: the 3D view is drawn with `wgpu`, the rest
+with `egui`. There is no browser and no JavaScript inside.
 
-## Use
+## Use the window
+
+```
+cargo run --release -p hrst-app
+```
+
+- **Connect a model** under Settings: the address of any OpenAI-compatible server, the
+  model's name and your key. The key goes into the password store of your system
+  (Windows Credential Manager) and is only ever sent to the server it was saved for.
+- **Describe a house** and watch: the rooms the model chooses, the solver finding
+  places for them, what was assumed, and what cannot be done yet.
+- **Ask for changes** in the same conversation. Click a room first, and "make this
+  bigger" means that room. Rooms you did not mention may still move.
+- **Compare layouts** at the bottom. "More layouts" does not use the AI.
+- **Save** a project as one `.hrst` file, or export the 3D model (`.glb`), a 3D
+  picture and the floor plan (`.svg`, `.png`). Unsaved work is still there the next
+  time you open the app.
+
+"See an example house" works without any AI.
+
+## Use the command line
 
 ```
 cargo build --release
-target/release/hrst bench                  # test houses, no AI needed  
+target/release/hrst bench                  # test houses, no AI needed
 target/release/hrst solve my-program.json  # lay out a room program, no AI needed
 target/release/hrst design "A 2-bedroom house on a 10 x 12 m plot, kitchen facing east"
 ```
 
 `design` and `bench --live` need an OpenAI-compatible server. Set these as environment
-variables, or copy `.env.example` to `.env` and fill it in:
+variables, or copy `.env.example` to `.env` and fill it in. The window uses them too,
+until you save something under Settings:
 
 | Variable | Example |
 |---|---|
@@ -28,7 +51,7 @@ variables, or copy `.env.example` to `.env` and fill it in:
 | `HRST_API_KEY` | leave unset if the server needs none |
 
 Each layout is written as a floor plan (`.svg`, `.png`), a 3D picture (`.png`), a 3D
-model (`.glb`) and the building itself (`.json`).
+model (`.glb`) and the building itself (`.json`). The window opens those `.json` files.
 
 ## Code
 
@@ -39,10 +62,13 @@ model (`.glb`) and the building itself (`.json`).
 | `hrst-geom` | 3D meshes and glTF export. |
 | `hrst-render` | Floor plans and 3D pictures, without a GPU. |
 | `hrst-agent` | OpenAI-compatible client and the agent loop. |
+| `hrst-app` | The window. |
 | `hrst-cli` | The `hrst` command and the benchmark (`bench/briefs.json`). |
 
 ## Limits
 
+- You cannot move a single wall yet. Changes go through the room program, and the
+  house is laid out again.
 - One storey, a rectangular outline, rectangular rooms, at most 16 rooms, no roof.
 - The planning rules are common-sense defaults. Passing the checks does not mean a
   design meets a building code or is structurally safe.

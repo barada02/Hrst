@@ -1,0 +1,20 @@
+{
+  "plot": { "width_m": 15, "depth_m": 13, "setback_m": 1 },
+  "street": "south",
+  "rooms": [
+    { "name": "Living room", "kind": "living", "area_m2": 24, "side": "south" },
+    { "name": "Dining", "kind": "dining", "area_m2": 11 },
+    { "name": "Kitchen", "kind": "kitchen", "area_m2": 10, "side": "east" },
+    { "name": "Hall", "kind": "hall", "area_m2": 8 },
+    { "name": "Main bedroom", "kind": "bedroom", "area_m2": 14 },
+    { "name": "Ensuite", "kind": "bathroom", "area_m2": 4.5, "private_to": "Main bedroom" },
+    { "name": "Bedroom", "kind": "bedroom", "area_m2": 11 },
+    { "name": "Bathroom", "kind": "bathroom", "area_m2": 5 }
+  ],
+  "links": [
+    { "a": "Living room", "b": "Dining", "kind": "open" },
+    { "a": "Dining", "b": "Kitchen", "kind": "door" }
+  ],
+  "assumptions": ["This is a sample house, written by hand"],
+  "unsupported": []
+}
